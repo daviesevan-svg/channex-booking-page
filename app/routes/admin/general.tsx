@@ -6,7 +6,7 @@ import { isEuConsumerCountry } from "~/lib/eu-consumer";
 import { adminMeta } from "~/lib/admin-meta";
 import { requireAdmin } from "~/lib/auth.server";
 import { useAdminT } from "~/lib/admin-i18n";
-import { currentPropertyId, getProperty, isOwnerOrSuper, setPropertySlug } from "~/lib/properties.server";
+import { canConfigureProperty, currentPropertyId, getProperty, setPropertySlug } from "~/lib/properties.server";
 import { guestHostForProperty } from "~/lib/partners.server";
 import { getConfig } from "~/lib/config.server";
 import { SUPPORTED_CURRENCIES } from "~/lib/currencies";
@@ -73,7 +73,7 @@ export async function loader({ request }: Route.LoaderArgs) {
     host: guestHost ?? new URL(request.url).host,
     envLive: getConfig().allowLiveBooking,
     timezones: supportedTimezones(),
-    canOwn: await isOwnerOrSuper(request, propertyId),
+    canConfigure: await canConfigureProperty(request, propertyId),
   };
 }
 
@@ -82,9 +82,9 @@ export async function action({ request }: Route.ActionArgs) {
   const propertyId = await currentPropertyId(request);
   if (!propertyId) return { error: "No DEFAULT_PROPERTY_ID configured." };
   const form = await request.formData();
-  const canOwn = await isOwnerOrSuper(request, propertyId);
-  // Live booking is owner-only. Teammates still save the rest of General;
-  // a POST that includes liveBooking must not persist that field.
+  const canConfigure = await canConfigureProperty(request, propertyId);
+  // Live booking is owner / full-access. Other teammates still save the rest
+  // of General; a POST that includes liveBooking must not persist that field.
 
   // The guest is charged in the GATEWAY's currency, not this one. Connecting
   // checks they match; nothing used to stop them drifting apart afterwards,
@@ -95,7 +95,7 @@ export async function action({ request }: Route.ActionArgs) {
   if (lock.locked && currencyChanged(current.currency, String(form.get("currency") ?? ""))) {
     return { error: currencyLockMessage(lock) };
   }
-  await saveSettings(propertyId, form, { persistLive: canOwn });
+  await saveSettings(propertyId, form, { persistLive: canConfigure });
   // An advance-purchase window counts days from the hotel's midnight, so a new
   // timezone moves which dates Google should show as open.
   if ((String(form.get("timezone") ?? "") || "UTC") !== (current.timezone || "UTC") && hasAdvanceWindow(await getRates(propertyId))) {
@@ -103,8 +103,8 @@ export async function action({ request }: Route.ActionArgs) {
   }
   // The shortcode lives on the property registry (globally unique), not the
   // per-property settings blob — save it separately and surface any clash.
-  // Slug is the same owner-only identity gate as live.
-  if (!canOwn) return { ok: true as const };
+  // Slug is the same gate as live booking.
+  if (!canConfigure) return { ok: true as const };
   const slugRes = await setPropertySlug(propertyId, String(form.get("slug") ?? ""));
   if ("error" in slugRes) return { ok: true as const, slugError: slugRes.error };
   return { ok: true as const };
@@ -132,7 +132,7 @@ export default function AdminGeneral({ loaderData, actionData }: Route.Component
     );
   }
 
-  const { settings, slug, host, envLive, timezones, pricingMode, canOwn } = loaderData;
+  const { settings, slug, host, envLive, timezones, pricingMode, canConfigure } = loaderData;
   const euConsumer = isEuConsumerCountry(settings.addressCountry);
   const [live, setLive] = useState(settings.liveBooking ?? envLive);
   // Booking lead-time cutoff: "off" = no limit, "0" = same day (with a time),
@@ -165,7 +165,7 @@ export default function AdminGeneral({ loaderData, actionData }: Route.Component
             <span className="rounded-[10px] bg-chip px-3 py-[11px] font-mono text-[13px] text-secondary">
               {host}/
             </span>
-            {canOwn ? (
+            {canConfigure ? (
               <input
                 name="slug"
                 defaultValue={slug}
@@ -181,7 +181,7 @@ export default function AdminGeneral({ loaderData, actionData }: Route.Component
               </span>
             )}
           </div>
-          {!canOwn && <p className="mt-2 text-[12px] text-faint">{t("ownerOnlyHint")}</p>}
+          {!canConfigure && <p className="mt-2 text-[12px] text-faint">{t("ownerOnlyHint")}</p>}
           {actionData?.slugError ? (
             <p className="mt-2 text-[13px] text-red-600">{actionData.slugError}</p>
           ) : (
@@ -491,8 +491,8 @@ export default function AdminGeneral({ loaderData, actionData }: Route.Component
             {t("genBookingModeIn")} <strong>{t("genTestMode")}</strong> {t("genBookingModeHintMid")}{" "}
             <strong>{t("genLiveMode")}</strong> {t("genBookingModeHintEnd")}
           </p>
-          <label className={`flex items-start gap-3 rounded-[10px] border border-line-alt bg-surface-alt px-4 py-3 ${canOwn ? "cursor-pointer" : ""}`}>
-            {canOwn ? (
+          <label className={`flex items-start gap-3 rounded-[10px] border border-line-alt bg-surface-alt px-4 py-3 ${canConfigure ? "cursor-pointer" : ""}`}>
+            {canConfigure ? (
               <input
                 type="checkbox"
                 name="liveBooking"
@@ -508,10 +508,10 @@ export default function AdminGeneral({ loaderData, actionData }: Route.Component
               <span className="block text-[12px] text-muted">
                 {live ? t("genLiveDesc") : t("genTestDesc")}
               </span>
-              {!canOwn && <span className="mt-1 block text-[12px] text-faint">{t("ownerOnlyHint")}</span>}
+              {!canConfigure && <span className="mt-1 block text-[12px] text-faint">{t("ownerOnlyHint")}</span>}
             </span>
           </label>
-          {canOwn && live && (
+          {canConfigure && live && (
             <div className="mt-3 rounded-[10px] border border-[#e7c9a3] bg-[#fbf2e6] px-4 py-3 text-[12px] leading-[1.6] text-[#8a5a23]">
               <strong>{t("genLiveWarningTitle")}</strong> {t("genLiveWarningBody")}
             </div>

@@ -8,7 +8,7 @@ import { Form, useNavigation } from "react-router";
 import type { Route } from "./+types/reviews";
 import { adminMeta } from "~/lib/admin-meta";
 import { getAdminEmail, requireAdmin } from "~/lib/auth.server";
-import { currentPropertyId, isOwnerOrSuper } from "~/lib/properties.server";
+import { canConfigureProperty, currentPropertyId } from "~/lib/properties.server";
 import { getSettings, patchSettings } from "~/lib/overrides.server";
 import { listReviews, setReviewResponse } from "~/lib/reviews.server";
 import { REVIEW_CATEGORIES, reviewsOn } from "~/lib/reviews";
@@ -27,10 +27,11 @@ export async function action({ request }: Route.ActionArgs) {
   await requireAdmin(request);
   const propertyId = await currentPropertyId(request);
   if (!propertyId) return { error: "Add a property first." };
-  // Publishing a response is an owner call, not a teammate's. There is no hide
-  // or delete — a property can only respond, never remove a review.
-  if (!(await isOwnerOrSuper(request, propertyId))) {
-    return { error: "Only an owner or manager can respond to reviews." };
+  // Turning reviews on and publishing a response follow the same gate as the
+  // other owner-level settings: the owner, a superadmin, or Full Access.
+  // There is no hide or delete — a property can only respond, never remove a review.
+  if (!(await canConfigureProperty(request, propertyId))) {
+    return { error: "Only the property owner or a teammate with full access can do that." };
   }
 
   const form = await request.formData();

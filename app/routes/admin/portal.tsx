@@ -4,7 +4,7 @@ import type { Route } from "./+types/portal";
 import { adminMeta } from "~/lib/admin-meta";
 import { useAdminT } from "~/lib/admin-i18n";
 import { requireAdmin } from "~/lib/auth.server";
-import { currentPropertyId, isOwnerOrSuper } from "~/lib/properties.server";
+import { canConfigureProperty, currentPropertyId } from "~/lib/properties.server";
 import { DEFAULT_CANCEL_ANCHOR } from "~/lib/dates";
 import { DEFAULT_LANG, langParam, pickLang } from "~/lib/content";
 import {
@@ -23,28 +23,29 @@ export async function loader({ request }: Route.LoaderArgs) {
   // The header's "Editing: [language]" switcher sets ?lang — the message below
   // is guest-facing copy, so it is edited per language like every other one.
   const lang = langParam(request);
-  const [settings, message, canOwn] = await Promise.all([
+  const [settings, message, canConfigure] = await Promise.all([
     getSettings(propertyId),
     getPortalMessageRaw(propertyId, lang),
-    isOwnerOrSuper(request, propertyId),
+    canConfigureProperty(request, propertyId),
   ]);
-  return { configured: true as const, settings, lang, message: message ?? "", canOwn };
+  return { configured: true as const, settings, lang, message: message ?? "", canConfigure };
 }
 
 export async function action({ request }: Route.ActionArgs) {
   await requireAdmin(request);
   const propertyId = await currentPropertyId(request);
   if (!propertyId) return { error: "No DEFAULT_PROPERTY_ID configured." };
-  const canOwn = await isOwnerOrSuper(request, propertyId);
+  const canConfigure = await canConfigureProperty(request, propertyId);
   const form = await request.formData();
   // The toggles and deadlines are language-independent and save from any tab.
   // The message is not: on a translation tab it belongs in that language's
   // entry, and the original must be left exactly as it was.
   const lang = pickLang(String(form.get("lang") ?? ""));
   const onDefault = lang === DEFAULT_LANG;
-  // Auto-refund is owner-only. Cancel/modify windows and copy stay teammate-ok;
-  // a teammate POST that includes autoRefund must not persist that field.
-  await savePortalSettings(propertyId, form, { persistAutoRefund: canOwn, persistMessage: onDefault });
+  // Auto-refund is owner / full-access. Cancel/modify windows and copy stay
+  // teammate-ok; a POST that includes autoRefund must not persist that field
+  // for anyone else.
+  await savePortalSettings(propertyId, form, { persistAutoRefund: canConfigure, persistMessage: onDefault });
   if (!onDefault) {
     await savePortalTranslation(propertyId, lang, String(form.get("afterDeadlineMessage") ?? ""));
   }
@@ -116,7 +117,7 @@ export default function AdminPortal({ loaderData, actionData }: Route.ComponentP
   }
 
   const s = loaderData.settings;
-  const canOwn = loaderData.canOwn;
+  const canConfigure = loaderData.canConfigure;
   const { lang, message } = loaderData;
   const onDefault = lang === DEFAULT_LANG;
   const checkbox =
@@ -167,7 +168,7 @@ export default function AdminPortal({ loaderData, actionData }: Route.ComponentP
           </span>
         </label>
         <label className="flex items-start gap-2.5 text-[14px] font-semibold">
-          {canOwn ? (
+          {canConfigure ? (
             <input type="checkbox" name="autoRefund" defaultChecked={s.autoRefund} className={checkbox} />
           ) : (
             <input type="checkbox" checked={Boolean(s.autoRefund)} disabled className={checkbox} />
@@ -177,7 +178,7 @@ export default function AdminPortal({ loaderData, actionData }: Route.ComponentP
             <span className="mt-0.5 block text-[12px] font-normal text-muted">
               {t("poAutoRefundHint")}
             </span>
-            {!canOwn && <span className="mt-0.5 block text-[12px] font-normal text-faint">{t("ownerOnlyHint")}</span>}
+            {!canConfigure && <span className="mt-0.5 block text-[12px] font-normal text-faint">{t("ownerOnlyHint")}</span>}
           </span>
         </label>
 

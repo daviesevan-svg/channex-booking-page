@@ -26,7 +26,7 @@ vi.mock("cloudflare:workers", () => ({
 vi.mock("../lib/auth.server", () => ({ requireAdmin: async () => "owner@example.com" }));
 vi.mock("../lib/properties.server", () => ({
   currentPropertyId: async () => "p1",
-  isOwnerOrSuper: async () => true,
+  canConfigureProperty: async () => true,
 }));
 
 const PID = "p1";

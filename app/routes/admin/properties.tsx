@@ -7,11 +7,12 @@ import { FIELD_INPUT } from "~/components/admin-form";
 import { useAdminT } from "~/lib/admin-i18n";
 import { requireAdmin, setSessionProperty } from "~/lib/auth.server";
 import {
+  actorCanConfigureProperty,
   addProperty,
   canAccess,
+  canConfigureProperty,
   currentPropertyId,
   getVisibleProperties,
-  isOwnerOrSuper,
   renameProperty,
   setPropertyOwner,
   setPropertyPublic,
@@ -28,9 +29,13 @@ export async function loader({ request }: Route.LoaderArgs) {
     currentPropertyId(request),
     su ? getUsers() : Promise.resolve([]),
   ]);
-  // Per-row: can this user manage (rename/delete/transfer/public) the property,
-  // or are they just a teammate who can edit its content?
-  const rows = properties.map((p) => ({ ...p, canManage: su || p.owner === email }));
+  // Per-row: owner, superadmin, or Full Access may rename / delete / clone /
+  // toggle public. Ownership transfer stays on `su` below. Everyone else can
+  // edit the hotel's content but not these.
+  const rows = properties.map((p) => ({
+    ...p,
+    canManage: actorCanConfigureProperty({ email, superadmin: su }, p),
+  }));
   return { properties: rows, current, isSuperadmin: su, userEmails: users.map((u) => u.email) };
 }
 
@@ -80,9 +85,9 @@ export async function action({ request }: Route.ActionArgs) {
     return redirect("/admin/properties");
   }
 
-  // Destructive / structural changes require ownership (or superadmin) — a
-  // teammate must not delete, rename, or change the public state of a property.
-  if (!(await isOwnerOrSuper(request, id))) return redirect("/admin/properties");
+  // Delete, clone, rename and the public flag: owner, superadmin, or Full
+  // Access. An ordinary teammate must not. Reassign (above) stays superadmin.
+  if (!(await canConfigureProperty(request, id))) return redirect("/admin/properties");
 
   if (intent === "clone") {
     // Copy of a property's content (rooms, rates, texts, taxes, extras…) under
