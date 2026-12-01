@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { canGrantFullAccess, canManageProperty, canOwnProperty, ownerOnlyValue } from "./property-access";
+import { canConfigureProperty, canGrantFullAccess, canManageProperty, canOwnProperty, ownerOnlyValue } from "./property-access";
 
 const property = { owner: "owner@hotel.com", partnerId: "pms-a" };
 const otherPartnerHotel = { owner: "owner@hotel.com", partnerId: "pms-b" };
@@ -63,24 +63,24 @@ describe("canManageProperty", () => {
   });
 });
 
-describe("ownerOnlyValue (live / autoRefund / slug persist)", () => {
-  it("ignores a teammate flip of an owner-only flag", () => {
-    const canOwn = canOwnProperty(teammate, property);
-    expect(canOwn).toBe(false);
-    expect(ownerOnlyValue(true, false, canOwn)).toBe(true);
-    expect(ownerOnlyValue(false, true, canOwn)).toBe(false);
+describe("ownerOnlyValue (live / autoRefund persist)", () => {
+  it("ignores a teammate flip of a restricted flag", () => {
+    const canChange = canConfigureProperty(teammate, property);
+    expect(canChange).toBe(false);
+    expect(ownerOnlyValue(true, false, canChange)).toBe(true);
+    expect(ownerOnlyValue(false, true, canChange)).toBe(false);
   });
 
   it("persists the proposed value for the owner", () => {
-    const canOwn = canOwnProperty(owner, property);
-    expect(ownerOnlyValue(true, false, canOwn)).toBe(false);
-    expect(ownerOnlyValue(false, true, canOwn)).toBe(true);
+    const canChange = canConfigureProperty(owner, property);
+    expect(ownerOnlyValue(true, false, canChange)).toBe(false);
+    expect(ownerOnlyValue(false, true, canChange)).toBe(true);
   });
 
-  it("does not let a partner_admin persist owner-only fields", () => {
-    const canOwn = canOwnProperty(partnerAdmin, property);
-    expect(canOwn).toBe(false);
-    expect(ownerOnlyValue(true, false, canOwn)).toBe(true);
+  it("does not let a partner_admin persist those fields", () => {
+    const canChange = canConfigureProperty(partnerAdmin, property);
+    expect(canChange).toBe(false);
+    expect(ownerOnlyValue(true, false, canChange)).toBe(true);
   });
 });
 
@@ -98,8 +98,21 @@ describe("full access teammates", () => {
     expect(canManageProperty(teammate, withFull)).toBe(true);
   });
 
-  it("still cannot own it — money, slug, live booking, delete stay with the owner", () => {
+  it("is not the owner, so they still cannot hand full access on", () => {
     expect(canOwnProperty(teammate, withFull)).toBe(false);
+    expect(canGrantFullAccess(teammate, withFull)).toBe(false);
+  });
+
+  it("can change the booking-engine settings the owner can", () => {
+    expect(canConfigureProperty(teammate, withFull)).toBe(true);
+    expect(canConfigureProperty(owner, withFull)).toBe(true);
+    expect(canConfigureProperty(superadmin, withFull)).toBe(true);
+  });
+
+  it("does not let another teammate, or a partner_admin, through that settings gate", () => {
+    expect(canConfigureProperty({ email: "other@hotel.com", role: "member" }, withFull)).toBe(false);
+    expect(canConfigureProperty(partnerAdmin, withFull)).toBe(false);
+    expect(canConfigureProperty(teammate, property)).toBe(false);
   });
 
   it("only that teammate: another teammate on the same hotel stays ordinary", () => {

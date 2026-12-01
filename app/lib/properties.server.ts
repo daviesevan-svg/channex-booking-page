@@ -14,12 +14,18 @@ import { areaForPathname, type MemberArea } from "./member-areas";
 import { releaseDomain } from "./domains.server";
 import { deleteCustomHostname } from "./custom-hostnames.server";
 import {
+  canConfigureProperty as actorCanConfigureProperty,
   canManageProperty as actorCanManageProperty,
   canOwnProperty,
   type AccessActor,
 } from "./property-access";
 
-export { canOwnProperty, canGrantFullAccess, canManageProperty as actorCanManageProperty } from "./property-access";
+export {
+  canOwnProperty,
+  canGrantFullAccess,
+  canConfigureProperty as actorCanConfigureProperty,
+  canManageProperty as actorCanManageProperty,
+} from "./property-access";
 export type { AccessActor, AccessProperty } from "./property-access";
 
 export interface PropertyRef {
@@ -43,10 +49,13 @@ export interface PropertyRef {
    *  absent/empty = full access, mirroring the partner hiddenPages semantics.
    *  Set from the Team page; enforced by assertMemberAreaAllowed below. */
   memberHiddenAreas?: Record<string, MemberArea[]>;
-  /** Teammates (subset of `members`) the owner gave FULL ACCESS on the Team
-   *  page: manager level — widget, API keys, webhooks, team, connectivity,
-   *  Google, refunds — and never bound by memberHiddenAreas. Still not the
-   *  owner: money, slug, live booking and deleting the hotel stay owner-only. */
+  /** Teammates (subset of `members`) given FULL ACCESS on the Team page.
+   *  Manager pages (widget, API keys, webhooks, team, connectivity, Google,
+   *  refunds) and every booking-engine setting the owner can change — live
+   *  booking, slug, public listing, auto-refund, reviews, delete / clone /
+   *  rename. Never bound by memberHiddenAreas. They are still not the owner:
+   *  they cannot hand Full Access on, and ownership transfer stays
+   *  superadmin-only. */
   fullAccess?: string[];
   /** Discoverable in the directory collection operators browse. Opt-OUT — unset
    *  means listed. Only content already public on the property's own booking
@@ -601,13 +610,22 @@ export async function accessActor(request: Request): Promise<AccessActor | null>
   return { email, role: user?.role, partnerId: user?.partnerId, superadmin };
 }
 
-/** Whether the user may OWN a property — money, listing, slug, live booking.
- *  Owner email or superadmin only. partner_admin is not included unless they
- *  personally own the hotel. */
+/** Literal ownership: the property's owner email, or a platform superadmin.
+ *  partner_admin and Full Access teammates are not included. Settings that
+ *  used to sit here now use canConfigureProperty; granting Full Access still
+ *  starts from canOwnProperty so a full-access teammate cannot pass it on. */
 export async function isOwnerOrSuper(request: Request, id: string): Promise<boolean> {
   const actor = await accessActor(request);
   if (!actor) return false;
   return canOwnProperty(actor, await getProperty(id));
+}
+
+/** Whether the user may change this property's booking-engine settings: the
+ *  owner, a superadmin, or a teammate granted Full Access. */
+export async function canConfigureProperty(request: Request, id: string): Promise<boolean> {
+  const actor = await accessActor(request);
+  if (!actor) return false;
+  return actorCanConfigureProperty(actor, await getProperty(id));
 }
 
 /** Whether the user may operate owner-class ops on a hotel they do not

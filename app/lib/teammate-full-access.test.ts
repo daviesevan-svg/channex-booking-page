@@ -2,10 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { makeTestD1 } from "./test-d1";
 
 // "Full access" on the Team page: a teammate the owner trusts with the manager
-// pages (widget, API keys, webhooks, team, …) without making them the owner.
-// These assert what ends up STORED and what the routes then return, not the
-// shape of a redirect: the question is whether the grant really lands, can't be
-// forged by an ordinary teammate, and never reaches owner-only settings.
+// pages and with the booking-engine settings the owner can change, without
+// making them the owner. These assert what ends up STORED and what the routes
+// then return, not the shape of a redirect: the grant must land, an ordinary
+// teammate must not be able to forge it or pass it on, and the settings the
+// grant unlocks must actually persist.
 
 const store = new Map<string, string>();
 const kv = {
@@ -124,11 +125,182 @@ describe("teammate full access", () => {
     expect((await registry()).fullAccess).toEqual([STAFF]);
   });
 
-  it("a full-access teammate still cannot flip owner-only settings", async () => {
+  it("is not the owner, but can change the settings the owner can", async () => {
     seed({ fullAccess: [STAFF] });
-    const { isOwnerOrSuper } = await import("./properties.server");
+    const { canConfigureProperty, isOwnerOrSuper } = await import("./properties.server");
     const req = new Request("http://localhost/admin/general", { headers: { Cookie: await cookieFor(STAFF) } });
     expect(await isOwnerOrSuper(req, "p1")).toBe(false);
+    expect(await canConfigureProperty(req, "p1")).toBe(true);
+
+    const other = new Request("http://localhost/admin/general", { headers: { Cookie: await cookieFor(OTHER) } });
+    expect(await canConfigureProperty(other, "p1")).toBe(false);
+  });
+
+  it("persists live booking, the slug, auto-refund, the public listing, rename and reviews", async () => {
+    seed({ fullAccess: [STAFF], public: false });
+    const cookie = await cookieFor(STAFF);
+
+    const { action: general } = await import("../routes/admin/general");
+    const saved = await general({
+      request: new Request("http://localhost/admin/general", {
+        method: "POST",
+        headers: { Cookie: cookie, "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ currency: "EUR", liveBooking: "on", slug: "casa-test" }),
+      }),
+    } as never);
+    expect(saved).toEqual({ ok: true });
+    const { getSettings } = await import("./overrides.server");
+    expect((await getSettings("p1")).liveBooking).toBe(true);
+    expect((await registry()).slug).toBe("casa-test");
+
+    const { action: portal } = await import("../routes/admin/portal");
+    await portal({
+      request: new Request("http://localhost/admin/portal", {
+        method: "POST",
+        headers: { Cookie: cookie, "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ lang: "en", autoRefund: "on" }),
+      }),
+    } as never);
+    expect((await getSettings("p1")).autoRefund).toBe(true);
+
+    const { action: properties } = await import("../routes/admin/properties");
+    await run(async () =>
+      properties({
+        request: new Request("http://localhost/admin/properties", {
+          method: "POST",
+          headers: { Cookie: cookie, "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ intent: "rename", id: "p1", name: "Casa Renamed" }),
+        }),
+      } as never),
+    );
+    expect((await registry()).name).toBe("Casa Renamed");
+    await run(async () =>
+      properties({
+        request: new Request("http://localhost/admin/properties", {
+          method: "POST",
+          headers: { Cookie: cookie, "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ intent: "togglePublic", id: "p1", public: "on" }),
+        }),
+      } as never),
+    );
+    expect((await registry()).public).toBe(true);
+
+    const { action: property } = await import("../routes/admin/property");
+    await property({
+      request: new Request("http://localhost/admin", {
+        method: "POST",
+        headers: { Cookie: cookie, "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ lang: "en" }),
+      }),
+    } as never);
+    // No "public=on" in the form: a full-access save may turn the listing off.
+    expect((await registry()).public).toBe(false);
+
+    const { action: reviews } = await import("../routes/admin/reviews");
+    const toggled = await reviews({
+      request: new Request("http://localhost/admin/reviews", {
+        method: "POST",
+        headers: { Cookie: cookie, "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ intent: "toggle", enabled: "1" }),
+      }),
+    } as never);
+    expect(toggled).toEqual({ ok: true });
+    expect((await getSettings("p1")).reviewsEnabled).toBe(true);
+  });
+
+  it("can clone and delete the property, which an ordinary teammate still cannot", async () => {
+    seed({ fullAccess: [STAFF] });
+    const { action: properties } = await import("../routes/admin/properties");
+    const { getProperties } = await import("./properties.server");
+
+    await run(async () =>
+      properties({
+        request: new Request("http://localhost/admin/properties", {
+          method: "POST",
+          headers: { Cookie: await cookieFor(OTHER), "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ intent: "clone", id: "p1" }),
+        }),
+      } as never),
+    );
+    expect(await getProperties()).toHaveLength(1);
+
+    const cloned = await run(async () =>
+      properties({
+        request: new Request("http://localhost/admin/properties", {
+          method: "POST",
+          headers: { Cookie: await cookieFor(STAFF), "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ intent: "clone", id: "p1" }),
+        }),
+      } as never),
+    );
+    expect(cloned).toBeInstanceOf(Response);
+    const list = await getProperties();
+    expect(list).toHaveLength(2);
+    expect(list.some((p) => p.owner === STAFF && p.id !== "p1")).toBe(true);
+
+    await run(async () =>
+      properties({
+        request: new Request("http://localhost/admin/properties", {
+          method: "POST",
+          headers: { Cookie: await cookieFor(STAFF), "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ intent: "delete", id: "p1" }),
+        }),
+      } as never),
+    );
+    expect((await getProperties()).some((p) => p.id === "p1")).toBe(false);
+  });
+
+  it("an ordinary teammate still cannot change those settings, and full access cannot transfer ownership", async () => {
+    seed({ fullAccess: [STAFF], public: true, slug: "casa-test" });
+    store.set("settings:p1", JSON.stringify({ currency: "EUR", liveBooking: true, autoRefund: true, reviewsEnabled: true }));
+    const cookie = await cookieFor(OTHER);
+
+    const { action: general } = await import("../routes/admin/general");
+    await general({
+      request: new Request("http://localhost/admin/general", {
+        method: "POST",
+        headers: { Cookie: cookie, "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ currency: "EUR", slug: "taken-over" }),
+      }),
+    } as never);
+    const { getSettings } = await import("./overrides.server");
+    expect((await getSettings("p1")).liveBooking).toBe(true);
+    expect((await registry()).slug).toBe("casa-test");
+
+    const { action: properties } = await import("../routes/admin/properties");
+    await run(async () =>
+      properties({
+        request: new Request("http://localhost/admin/properties", {
+          method: "POST",
+          headers: { Cookie: cookie, "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ intent: "delete", id: "p1" }),
+        }),
+      } as never),
+    );
+    expect((await registry()).id).toBe("p1");
+
+    // Full access sees the structural buttons; an ordinary teammate does not.
+    const { loader } = await import("../routes/admin/properties");
+    const asStaff = (await loader({
+      request: new Request("http://localhost/admin/properties", { headers: { Cookie: await cookieFor(STAFF) } }),
+    } as never)) as { properties: { id: string; canManage: boolean }[] };
+    const asOther = (await loader({
+      request: new Request("http://localhost/admin/properties", { headers: { Cookie: cookie } }),
+    } as never)) as { properties: { id: string; canManage: boolean }[] };
+    expect(asStaff.properties.find((p) => p.id === "p1")?.canManage).toBe(true);
+    expect(asOther.properties.find((p) => p.id === "p1")?.canManage).toBe(false);
+
+    // Reassign is superadmin-only. A full-access POST must leave the owner.
+    await run(async () =>
+      properties({
+        request: new Request("http://localhost/admin/properties", {
+          method: "POST",
+          headers: { Cookie: await cookieFor(STAFF), "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ intent: "reassign", id: "p1", owner: STAFF }),
+        }),
+      } as never),
+    );
+    expect((await registry()).owner).toBe(OWNER);
   });
 
   it("revoking, or removing the teammate, takes the access away and leaves no stale entry", async () => {

@@ -389,6 +389,7 @@ const TR: Record<string, string> = {
   propListedPublicly: "Herkese açık listelensin",
   propListedPubliclyHint:
     "Ana dizinde görünür ve tesisi Google Hotels için uygun hâle getirir. Yalnızca doğrudan bağlantıyla rezerve edilebilir kalması için kapatın.",
+  ownerOnlyHint: "Bunu yalnızca tesis sahibi veya tam erişimi olan bir ekip üyesi değiştirebilir.",
   propLogoLabel: "Logo",
   propLogoAlt: "Tesis logosu",
   propRemove: "Kaldır",
@@ -1624,8 +1625,8 @@ const TR: Record<string, string> = {
   tmAccessSave: "Kaydet",
   tmFullAccessGrant: "Tam erişim ver",
   tmFullAccessRevoke: "Tam erişimi kaldır",
-  tmFullAccessHint: "Tam erişim: bu tesisteki tüm sayfaları düzenleyebilir (widget, API anahtarları, webhook'lar, bağlantı, ekip). Sahiplik ayarları sahibinde kalır.",
-  tmFullAccessActive: "Tam erişim: bu tesisteki tüm sayfaları düzenleyebilir; widget, API anahtarları, webhook'lar, bağlantı ve ekip dahil. Canlı rezervasyonu, kısa bağlantıyı, otomatik iadeyi değiştirmek veya tesisi silmek yalnızca sahibine aittir.",
+  tmFullAccessHint: "Tam erişim: bu tesisin tüm rezervasyon motoru ayarlarını değiştirebilir; canlı rezervasyon, kısa bağlantı, herkese açık listeleme, otomatik iade ve tesisi silme, kopyalama veya yeniden adlandırma dahil. Tam erişimi başkasına veremez.",
+  tmFullAccessActive: "Tam erişim: bu tesisin tüm rezervasyon motoru ayarlarını sahip ile aynı şekilde değiştirebilir; canlı rezervasyon, kısa bağlantı, herkese açık listeleme, otomatik iade ve tesisi silme, kopyalama veya yeniden adlandırma dahil. Tam erişim vermek sahibinde kalır.",
   tmAreaOperations: "Rezervasyonlar ve operasyon",
   tmAreaPricing: "Odalar ve fiyatlar",
   tmAreaWebsite: "Web sitesi",

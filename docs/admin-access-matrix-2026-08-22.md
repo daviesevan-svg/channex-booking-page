@@ -1,5 +1,27 @@
 # Admin access matrix — 2026-08-22
 
+## Update — 2026-12-01: Full Access includes the former owner-only settings
+
+The tables below are the 2026-08-22 snapshot. Since then, a teammate listed in `PropertyRef.fullAccess` may change the same booking-engine settings as the property owner. The gate is `canConfigureProperty` (owner, platform superadmin, or Full Access). `canOwnProperty` / `isOwnerOrSuper` stay literal ownership.
+
+Full Access now unlocks:
+
+- Live booking on `/admin/general`
+- The booking link / slug
+- Public listing, on property details and the Properties list
+- Portal auto-refund
+- Properties list: delete, clone, rename, and the public toggle
+- Reviews: the on/off switch and publishing a response (same gate; previously `isOwnerOrSuper`)
+
+Deliberately unchanged:
+
+- Transferring ownership (`reassign` on `/admin/properties`) — platform superadmin only
+- Who may grant or revoke Full Access — the owner, that hotel's `partner_admin`, or a superadmin. A full-access teammate cannot pass the grant on (`canGrantFullAccess` still starts from `canOwnProperty`)
+- Ordinary teammates, and a `partner_admin` who was not granted Full Access, keep their previous limits on these settings
+- `/admin/payments` still has no owner or Full Access check. Anyone who can open the page (signed-in admin, member area `payments` not hidden) can connect and disconnect Stripe, Viva, iyzico and 2C2P. Confirmed in `app/routes/admin/payments.tsx`: the action is `requireAdmin` + `currentPropertyId` only.
+
+---
+
 Same-tenant privilege review of the Roompanda booking-engine admin. **No product permissions were changed** for this document.
 
 **Code:** `main` at `92226d8` (includes PR 478).  
