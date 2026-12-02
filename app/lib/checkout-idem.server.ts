@@ -7,7 +7,7 @@
 //      Idempotency-Key (the reference) and finalize-once both see one stay.
 import { generateReference, getBookingByReference } from "./bookings.server";
 import { getConfigKV, getDB } from "./config.server";
-import { db, schemaOnce } from "./d1.server";
+import { db, d1Retry, schemaOnce } from "./d1.server";
 import { decideWebCheckoutReplay, type WebCheckoutCached } from "./checkout-idem";
 import { getPending } from "./pending-bookings.server";
 
@@ -92,32 +92,41 @@ export async function writeWebCheckoutIdem(
  *  concurrent double-clicks are only de-duped when D1 is bound. */
 export async function claimCheckoutReference(pid: string, fingerprint: string): Promise<string> {
   if (!getDB()) return generateReference();
-  await ensureIntentSchema();
+  await d1Retry(() => ensureIntentSchema());
+  // The reference is minted once, before any retry. A commit-then-throw on the
+  // INSERT falls through to the SELECT and returns that same reference, so a
+  // retry cannot hand the guest a second Stripe session.
   const reference = generateReference();
   const now = new Date().toISOString();
-  const inserted = await db()
-    .prepare(
-      `INSERT INTO checkout_intent (pid, fingerprint, reference, created_at)
-       VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`,
-    )
-    .bind(pid, fingerprint, reference, now)
-    .run();
-  if (inserted.meta.changes === 1) return reference;
+  const inserted = await d1Retry(() =>
+    db()
+      .prepare(
+        `INSERT INTO checkout_intent (pid, fingerprint, reference, created_at)
+         VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+      )
+      .bind(pid, fingerprint, reference, now)
+      .run(),
+  );
+  if (inserted.meta?.changes === 1) return reference;
 
   const cutoff = new Date(Date.now() - TTL_MS).toISOString();
-  const stolen = await db()
-    .prepare(
-      `UPDATE checkout_intent SET reference = ?, created_at = ?
-        WHERE pid = ? AND fingerprint = ? AND created_at < ?`,
-    )
-    .bind(reference, now, pid, fingerprint, cutoff)
-    .run();
-  if (stolen.meta.changes === 1) return reference;
+  const stolen = await d1Retry(() =>
+    db()
+      .prepare(
+        `UPDATE checkout_intent SET reference = ?, created_at = ?
+          WHERE pid = ? AND fingerprint = ? AND created_at < ?`,
+      )
+      .bind(reference, now, pid, fingerprint, cutoff)
+      .run(),
+  );
+  if (stolen.meta?.changes === 1) return reference;
 
-  const row = await db()
-    .prepare(`SELECT reference FROM checkout_intent WHERE pid = ? AND fingerprint = ?`)
-    .bind(pid, fingerprint)
-    .first<{ reference: string }>();
+  const row = await d1Retry(() =>
+    db()
+      .prepare(`SELECT reference FROM checkout_intent WHERE pid = ? AND fingerprint = ?`)
+      .bind(pid, fingerprint)
+      .first<{ reference: string }>(),
+  );
   if (row) return row.reference;
   // Maintenance may have removed an expired row between our conflicting
   // INSERT and the UPDATE/SELECT. Retry the claim rather than hand out an

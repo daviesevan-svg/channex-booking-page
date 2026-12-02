@@ -3,6 +3,7 @@
 // the admin Analytics page aggregates them into the patterns a revenue manager
 // cares about: when people want to arrive, how far ahead they shop, how long
 // they stay, where they're from — and which dates turned shoppers away.
+import { deleteInBatches, rangedDeleteSql } from "./d1-prune";
 import { db, fireAndForget, schemaOnce } from "./d1.server";
 
 /** Idempotently create the search_event table. */
@@ -25,6 +26,7 @@ const ensureSchema = schemaOnce((d) => [
       )`,
   ),
   d.prepare(`CREATE INDEX IF NOT EXISTS search_event_prop_ts ON search_event (property_id, ts)`),
+  d.prepare(`CREATE INDEX IF NOT EXISTS search_event_ts ON search_event (ts)`),
 ]);
 
 export interface SearchEvent {
@@ -82,9 +84,10 @@ export function queueSearchEvent(ev: SearchEvent): void {
 
 /** Cron housekeeping: drop events older than the longest dashboard window (plus
  *  slack) so the table stays bounded. */
-export async function pruneSearchEvents(maxAgeDays = 400): Promise<void> {
+export async function pruneSearchEvents(maxAgeDays = 400): Promise<number> {
   await ensureSchema();
-  await db().prepare(`DELETE FROM search_event WHERE ts < ?`).bind(Date.now() - maxAgeDays * 86_400_000).run();
+  const cutoff = Date.now() - maxAgeDays * 86_400_000;
+  return deleteInBatches(db(), rangedDeleteSql("search_event", "ts", "<"), [cutoff, cutoff]);
 }
 
 // ---------------------------------------------------------------------------

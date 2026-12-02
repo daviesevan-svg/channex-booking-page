@@ -77,6 +77,13 @@ export const ensureSchema = schemaOnce((d) => [
   d.prepare(`CREATE INDEX IF NOT EXISTS availability_hotel_date ON availability (hotel_code, date)`),
   d.prepare(`CREATE INDEX IF NOT EXISTS rate_hotel_date ON rate (hotel_code, date)`),
   d.prepare(`CREATE INDEX IF NOT EXISTS restriction_hotel_date ON restriction (hotel_code, date)`),
+  // pruneAri deletes by date alone (`date < today` / `date > horizon`). The
+  // hotel_code indexes above can't serve that, so the cron was scanning every
+  // property's history in one statement.
+  d.prepare(`CREATE INDEX IF NOT EXISTS availability_by_date ON availability (date)`),
+  d.prepare(`CREATE INDEX IF NOT EXISTS rate_by_date ON rate (date)`),
+  d.prepare(`CREATE INDEX IF NOT EXISTS restriction_by_date ON restriction (date)`),
+  d.prepare(`CREATE INDEX IF NOT EXISTS ari_log_ts ON ari_log (ts)`),
   // Google ARI enqueue-repair marker (google-ari/repair.server.ts). It is
   // written in the SAME batch as the ARI upserts in applyChanges, so it must
   // be created by the same latch: this repo deploys on merge with no step

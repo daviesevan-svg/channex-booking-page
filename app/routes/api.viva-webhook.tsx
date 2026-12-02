@@ -2,6 +2,7 @@ import type { Route } from "./+types/api.viva-webhook";
 import { getVivaConfig } from "~/lib/overrides.server";
 import { extractOrderCode, retrieveVivaWebhookKey, VIVA_EVENT_PAYMENT_CREATED } from "~/lib/viva.server";
 import { finalizeFromVivaOrder } from "~/lib/booking-finalize.server";
+import { isTransientD1Error } from "~/lib/d1.server";
 
 // /api/viva-webhook/:propertyId — per-property because Viva webhooks are
 // per-merchant. The :propertyId is the internal id (a UUID, effectively
@@ -34,7 +35,10 @@ interface VivaEvent {
 // comes from re-fetching the transaction from Viva's API with the property's
 // own credentials inside finalizeFromVivaOrder (which is also idempotent, so
 // racing the return URL is safe). The backstop for a guest who paid and closed
-// the tab. Always 2xx, or Viva keeps retrying.
+// the tab. A business failure (the charge doesn't match the stay) is 200 so
+// Viva does not replay a refund. D1 overload is 503: the statement did not
+// commit, and Viva retries non-2xx. Stripe's webhook is left throwing, which
+// already makes Stripe retry.
 export async function action({ params, request }: Route.ActionArgs) {
   const viva = await getVivaConfig(params.propertyId ?? "");
   if (!viva) return Response.json({ ok: false }, { status: 404 });
@@ -57,9 +61,10 @@ export async function action({ params, request }: Route.ActionArgs) {
       try {
         await finalizeFromVivaOrder(orderCode, transactionId);
       } catch (e) {
-        // Log and still 200: finalize verifies against Viva's API, so a transient
-        // error here is retried by Viva's next delivery or covered by the return URL.
         console.log(`[viva-webhook] finalize failed order=${orderCode}: ${e instanceof Error ? e.message : e}`);
+        if (isTransientD1Error(e)) {
+          return Response.json({ ok: false, error: "storage temporarily unavailable" }, { status: 503 });
+        }
       }
     }
   }

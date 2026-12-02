@@ -160,6 +160,22 @@ describe("Channex ARI ingest when D1 fails", () => {
     expect(stopSellOn(hotel, "2026-10-03")).toEqual({ stop_sell: 1 });
   });
 
+  it("answers 503 when D1 is overloaded, and retries the write", async () => {
+    const hotel = "hotel-overloaded";
+    connect(hotel);
+    const overloaded = () =>
+      new Error("D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.");
+    batchFailures = Array.from({ length: 20 }, overloaded);
+
+    const res = await callChanges(closeOctober3(hotel));
+    await drain();
+
+    expect(res.status).toBe(503);
+    expect(batchCalls).toBeGreaterThan(1);
+    const body = (await res.json()) as { success: boolean };
+    expect(body.success).toBe(false);
+  });
+
   it("answers 503 and asks Channex for a full re-send when D1 stays down", async () => {
     const hotel = "hotel-down";
     connect(hotel);
@@ -228,9 +244,15 @@ describe("isTransientD1Error", () => {
 
     expect(isTransientD1Error(d1Recycled())).toBe(true);
     expect(isTransientD1Error(new Error("Network connection lost."))).toBe(true);
+    expect(
+      isTransientD1Error(
+        new Error("D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window."),
+      ),
+    ).toBe(true);
     // Retrying these would only repeat the same failure.
     expect(isTransientD1Error(new Error("D1_ERROR: UNIQUE constraint failed: booking.booking_ref"))).toBe(false);
     expect(isTransientD1Error(new Error("D1_ERROR: no such table: availability"))).toBe(false);
     expect(isTransientD1Error(new Error("D1_ERROR: too many SQL variables"))).toBe(false);
+    expect(isTransientD1Error(new Error("database is overloaded"))).toBe(false);
   });
 });

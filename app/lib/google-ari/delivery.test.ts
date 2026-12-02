@@ -10,7 +10,7 @@ vi.mock("./rates.server", () => ({ ariWindow: () => ({ from: "2026-10-01", to: "
 vi.mock("./promotions.server", () => ({ googlePromotions: async () => [] }));
 vi.mock("./status.server", () => ({ gateMatchStatus: async () => ({ state: "matched" }) }));
 vi.mock("./queue-client.server", () => ({ submitGoogleAriWork: mocks.submit }));
-import { scheduledGoogleAriSync, syncAri } from "./push.server";
+import { GOOGLE_ARI_RECONCILE_START_MS, scheduledGoogleAriSync, syncAri } from "./push.server";
 let transport: ReturnType<typeof vi.fn>;
 const date = { start: "2026-10-01", end: "2026-10-01" };
 const payload: AriPayload = {
@@ -61,7 +61,11 @@ describe("Google delivery order", () => {
 
   it("periodic reconciliation cannot clear a durable OFF latch using a stale KV flag", async () => {
     await scheduledGoogleAriSync();
-    expect(mocks.submit).toHaveBeenCalledWith({ pid: "hotel", kinds: ["property_data", "ari", "taxes", "promotions"] });
+    expect(mocks.submit).toHaveBeenCalledWith(
+      { pid: "hotel", kinds: ["property_data", "ari", "taxes", "promotions"] },
+      false,
+      GOOGLE_ARI_RECONCILE_START_MS,
+    );
     expect(mocks.submit.mock.calls[0][0]).not.toHaveProperty("transition");
   });
 });

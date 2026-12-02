@@ -225,7 +225,7 @@ export async function refreshMatchStatus(hotelId: string): Promise<boolean> {
  * property per hour, whatever the outcome.
  *
  * Every delivery used to call Google live — the queue retries, the minute
- * repair cron and the six-hourly sweep together made ~2,000 hotelViews calls
+ * repair cron and the monthly reconciliation together made ~2,000 hotelViews calls
  * an hour for a few dozen properties, to learn a fact that changes over days.
  * Now: a cached value under an hour old is the answer; otherwise ONE live
  * check, whose success refreshes the same cache the admin page and the daily

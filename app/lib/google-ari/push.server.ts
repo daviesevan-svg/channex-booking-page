@@ -275,7 +275,7 @@ export async function performGoogleAriSync(pid: string, kinds: SyncKind[], scope
  * KV write, and before the queue existed a Google problem could not fail a
  * save that had already persisted. Returns false when admission failed so the
  * webhook keeps its repair marker (and the minute cron retries); every other
- * caller has the six-hourly reconciliation as its backstop. */
+ * caller has the monthly reconciliation as its backstop. */
 export async function queueGoogleAriPush(pid: string, kinds: SyncKind[], scope?: InventoryScope): Promise<boolean> {
   try {
     if (!(await getSettings(pid)).googleAriPush) return true;
@@ -358,17 +358,33 @@ export async function queueGoogleAriBlock(pid: string): Promise<void> {
   await submitGoogleAriWork({ pid, kinds: [], transition: "disable" });
 }
 
-/** Cron entry: push everything for every property that has ARI push enabled.
- *  Each property is isolated so one failure doesn't stop the sweep. */
+/** First monthly alarm waits out the :00 minute-repair and image-cleanup tick. */
+export const GOOGLE_ARI_RECONCILE_START_MS = 3 * 60_000;
+/** One full-horizon read at a time. ~100 properties then span about 50 minutes. */
+export const GOOGLE_ARI_RECONCILE_GAP_MS = 30_000;
+
+/** Monthly cron: queue a full push for every ARI-enabled property, with alarms
+ *  spread out so they do not read D1 together. Live change pushes do not use
+ *  this delay. Each property is isolated so one enqueue failure doesn't stop
+ *  the sweep. */
 export async function scheduledGoogleAriSync(): Promise<void> {
-  const properties = await getProperties();
-  for (const p of properties) {
-    if (!(await getSettings(p.id)).googleAriPush) continue;
+  const enabled: string[] = [];
+  for (const p of await getProperties()) {
+    if ((await getSettings(p.id)).googleAriPush) enabled.push(p.id);
+  }
+  enabled.sort();
+  for (let i = 0; i < enabled.length; i++) {
+    const pid = enabled[i];
+    const alarmDelayMs = GOOGLE_ARI_RECONCILE_START_MS + i * GOOGLE_ARI_RECONCILE_GAP_MS;
     try {
-      await submitGoogleAriWork({ pid: p.id, kinds: ALL_SYNC_KINDS });
+      await submitGoogleAriWork({ pid, kinds: ALL_SYNC_KINDS }, false, alarmDelayMs);
     } catch (e) {
-      console.log(`[google-ari] scheduled sync failed for ${p.id}: ${e instanceof Error ? e.message : e}`);
+      console.log(`[google-ari] scheduled sync failed for ${pid}: ${e instanceof Error ? e.message : e}`);
     }
+  }
+  if (enabled.length) {
+    const span = GOOGLE_ARI_RECONCILE_START_MS + (enabled.length - 1) * GOOGLE_ARI_RECONCILE_GAP_MS;
+    console.log(`[google-ari] monthly reconciliation queued ${enabled.length} properties over ${Math.round(span / 1000)}s`);
   }
 }
 
@@ -378,10 +394,10 @@ export async function scheduledGoogleAriSync(): Promise<void> {
  *  An advance-purchase window slides with the date — a Last Minute rate opens
  *  for a new arrival date, and an Early Bird one closes for another, at the
  *  stroke of the hotel's local midnight, with no edit to trigger a push. The
- *  6-hourly full sync would catch it eventually; this makes it land within the
+ *  monthly full sync would catch it eventually; this makes it land within the
  *  hour. Stateless: every property sees exactly one tick per day during its
  *  local hour 0 (offsets of 30/45 minutes included), so there is nothing to
- *  store and a missed tick falls back to the 6-hourly sweep. */
+ *  store and a missed tick falls back to the monthly sweep. */
 export async function scheduledGoogleAriWindowSync(now: Date = new Date()): Promise<void> {
   const properties = await getProperties();
   for (const p of properties) {

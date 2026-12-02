@@ -165,6 +165,17 @@ describe("durable Google ARI queue", () => {
     expect(push.sync.mock.calls[1][2]).toBeUndefined();
   });
 
+  it("parks a monthly reconciliation and lets a live push wake it", async () => {
+    await queue.fetch(request(work("2026-10-01"), "enqueue?alarmDelayMs=60000"));
+    expect(push.sync).not.toHaveBeenCalled();
+    expect(storage.alarm).toBeGreaterThan(Date.now() + 30_000);
+    await queue.fetch(request(work("2026-10-03")));
+    expect(storage.alarm).toBeLessThanOrEqual(Date.now() + 1_000);
+    await queue.alarm();
+    expect(push.sync).toHaveBeenCalledTimes(1);
+    expect(push.sync.mock.calls[0][2].availability[0].dates).toEqual(["2026-10-01", "2026-10-03"]);
+  });
+
   it("never falls back to unordered HTTP when the binding is missing", async () => {
     await expect(submitGoogleAriWork({ pid: "hotel", kinds: ["ari"] })).rejects.toThrow("binding is not configured");
     expect(push.sync).not.toHaveBeenCalled();

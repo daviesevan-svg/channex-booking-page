@@ -91,10 +91,11 @@
 	"migrations": [
 		{ "tag": "v1-google-ari-queue", "new_sqlite_classes": ["GoogleAriQueue"] }
 	],
-	// Separate bounded recovery/cleanup ticks from the existing six-hour jobs.
+	// Five crons is the Workers limit. The monthly Google reconciliation is its
+	// own trigger so it does not share :00 with the six-hour maintenance jobs.
 	// Most minute ticks only check for failed Google queue admissions in D1.
 	"triggers": {
-		"crons": ["* * * * *", "*/15 * * * *", "10 * * * *", "0 */6 * * *"]
+		"crons": ["* * * * *", "*/15 * * * *", "10 * * * *", "0 */6 * * *", "0 5 1 * *"]
 	},
 	// Traces were switched on in the dashboard on 2026-10-16 to find which
 	// KV/D1 call stalls when an admin request hangs (see io-timeout.ts). Pinned

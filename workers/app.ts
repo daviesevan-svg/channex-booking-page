@@ -13,6 +13,7 @@ import { pruneSearchEvents } from "../app/lib/search-analytics.server";
 import { pruneFunnelEvents } from "../app/lib/funnel-analytics.server";
 import { pruneCollectionEvents } from "../app/lib/collection-analytics.server";
 import { pruneCheckoutIntents } from "../app/lib/checkout-idem.server";
+import { runJobsInOrder } from "../app/lib/cron-sequence";
 import { activateVerifiedDomains } from "../app/lib/custom-hostnames.server";
 import { getConfig } from "../app/lib/config.server";
 import { httpsRedirect, withHsts } from "../app/lib/https-redirect";
@@ -102,13 +103,13 @@ export default {
       return withHsts(response, request, appUrl);
     }));
   },
-  // Cron (see wrangler.jsonc `triggers.crons`): (1) keep Google's ARI in sync by
-  // re-pushing every ARI-enabled property — a backstop to the change-driven and
-  // admin-edit pushes; (2) rebuild the merged Google feed snapshot. The feed
-  // rebuild self-throttles to ~once a day (skips if the stored copy is fresh)
-  // and keeps the previous snapshot if Channex can't be reached; (3) prune ARI
-  // rows outside the useful window (past dates + >730 days out) so D1 stays
-  // bounded.
+  // Cron (see wrangler.jsonc `triggers.crons`):
+  //   * * * * *     minute repair of Google queue admissions (at most 25)
+  //   */15 * * * *  image cleanup
+  //   10 * * * *    hotel-midnight Early Bird / Last Minute Google refresh
+  //   0 */6 * * *   maintenance, one job at a time (not Google's full sync)
+  //   0 5 1 * *     monthly Google full reconciliation, alarms staggered
+  // Live inventory pushes and the minute repair cron are not on those schedules.
   async scheduled(controller, _env, ctx) {
     if (controller.cron === "* * * * *") {
       ctx.waitUntil(retryGoogleAriRepairs().catch((e) => console.error("[cron] Google ARI repair failed", e)));
@@ -123,28 +124,32 @@ export default {
       ctx.waitUntil(processImageCleanup().catch((e) => console.error("[cron] image cleanup failed", e)));
       return;
     }
-    ctx.waitUntil(pruneCheckoutIntents().catch((e) => console.log(`[cron] pruneCheckoutIntents failed: ${e}`)));
-    ctx.waitUntil(scheduledGoogleAriSync());
-    ctx.waitUntil(refreshMergedGoogleFeed());
-    ctx.waitUntil(refreshMergedVrFeed());
-    ctx.waitUntil(pruneAri().catch((e) => console.log(`[cron] pruneAri failed: ${e}`)));
-    // Search-demand events beyond the longest dashboard window get dropped too.
-    ctx.waitUntil(pruneSearchEvents().catch((e) => console.log(`[cron] pruneSearchEvents failed: ${e}`)));
-    // Booking-funnel events: 3-month retention keeps the table small by design.
-    ctx.waitUntil(pruneFunnelEvents().catch((e) => console.log(`[cron] pruneFunnelEvents failed: ${e}`)));
-    // Collection landing-page engagement events beyond the window get dropped too.
-    ctx.waitUntil(pruneCollectionEvents().catch((e) => console.log(`[cron] pruneCollectionEvents failed: ${e}`)));
-    // Refresh the Google match status ~daily (self-throttled) so the admin page
-    // reads it from KV instead of calling the slow Travel Partner API on load.
-    ctx.waitUntil(refreshAllMatchStatuses().catch((e) => console.log(`[cron] refreshAllMatchStatuses failed: ${e}`)));
-    // Google Ads links: pick up the hotel's approval in Google Ads (or a revoke)
-    // so the admin page shows it without anyone pressing "Check status".
-    ctx.waitUntil(refreshPendingGoogleAdsLinks().catch((e) => console.log(`[cron] refreshPendingGoogleAdsLinks failed: ${e}`)));
-    // Review requests: checkout-evening ask + up to two reminders per booking.
-    ctx.waitUntil(scheduledReviewRequests().catch((e) => console.log(`[cron] scheduledReviewRequests failed: ${e}`)));
-    // Custom domains: switch on any hostname Cloudflare has since verified. The
-    // admin has a button for this, but hotels add their DNS records and don't come
-    // back — without the sweep the domain would sit dark with everything in place.
-    ctx.waitUntil(activateVerifiedDomains().catch((e) => console.log(`[cron] activateVerifiedDomains failed: ${e}`)));
+    // 05:00 UTC on the 1st. Enqueue only — each property's full D1 read waits
+    // on its own alarm, starting three minutes later and then every 30s.
+    if (controller.cron === "0 5 1 * *") {
+      ctx.waitUntil(scheduledGoogleAriSync().catch((e) => console.error("[cron] Google ARI monthly sync failed", e)));
+      return;
+    }
+    if (controller.cron !== "0 */6 * * *") {
+      console.log(`[cron] unhandled schedule ${controller.cron}`);
+      return;
+    }
+    // D1-heavy work first. External calls last, so a cron time limit cuts
+    // those rather than a prune. 15s between jobs clears the 10s overload window.
+    ctx.waitUntil(runJobsInOrder([
+      { name: "pruneCheckoutIntents", run: () => pruneCheckoutIntents() },
+      { name: "pruneSearchEvents", run: () => pruneSearchEvents() },
+      { name: "pruneFunnelEvents", run: () => pruneFunnelEvents() },
+      { name: "pruneCollectionEvents", run: () => pruneCollectionEvents() },
+      { name: "pruneAri", run: () => pruneAri() },
+      { name: "scheduledReviewRequests", run: () => scheduledReviewRequests() },
+      // Feed rebuilds self-throttle to about once a day and keep the previous
+      // snapshot if the source can't be reached.
+      { name: "refreshMergedGoogleFeed", run: () => refreshMergedGoogleFeed() },
+      { name: "refreshMergedVrFeed", run: () => refreshMergedVrFeed() },
+      { name: "refreshAllMatchStatuses", run: () => refreshAllMatchStatuses() },
+      { name: "refreshPendingGoogleAdsLinks", run: () => refreshPendingGoogleAdsLinks() },
+      { name: "activateVerifiedDomains", run: () => activateVerifiedDomains() },
+    ]));
   },
 } satisfies ExportedHandler<Env>;

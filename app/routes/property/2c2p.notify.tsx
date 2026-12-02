@@ -1,6 +1,7 @@
 import type { Route } from "./+types/2c2p.notify";
 import { finalizeFromC2pInvoice } from "~/lib/booking-finalize.server";
 import { resolveRequestPropertyOrNull } from "~/lib/property-scope.server";
+import { isTransientD1Error } from "~/lib/d1.server";
 
 // 2C2P's server-to-server result (backendReturnUrl) — the backstop for a guest
 // who paid and closed the tab before the return leg. Given per payment, so it
@@ -13,9 +14,9 @@ import { resolveRequestPropertyOrNull } from "~/lib/property-scope.server";
 // leg, so the two cannot disagree and neither can a forged POST. Idempotent
 // via claimBooking, so racing the return URL is safe.
 //
-// Always 2xx once the request is well-formed: 2C2P retries non-2xx
-// deliveries, and a transient failure here is covered by the guest's own
-// return leg or the next retry, both of which re-verify.
+// A business failure is 2xx so 2C2P does not replay a payment we already
+// refused. D1 overload is 503: nothing was committed, and 2C2P retries
+// non-2xx. The guest return leg re-verifies either way. Stripe is unchanged.
 export async function action({ request, params }: Route.ActionArgs) {
   const url = new URL(request.url);
   const ref = url.searchParams.get("ref") || "";
@@ -27,6 +28,9 @@ export async function action({ request, params }: Route.ActionArgs) {
     return Response.json({ received: true, finalized: Boolean(record) });
   } catch (e) {
     console.log(`[2c2p-notify] finalize failed ref=${ref} pid=${pid}: ${e instanceof Error ? e.message : e}`);
+    if (isTransientD1Error(e)) {
+      return Response.json({ received: false, finalized: false }, { status: 503 });
+    }
     return Response.json({ received: true, finalized: false });
   }
 }

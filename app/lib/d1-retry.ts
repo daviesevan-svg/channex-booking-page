@@ -14,6 +14,14 @@
  * violation, a missing table or a syntax error will never appear here, because
  * this matches an allowlist of transport failures rather than excluding known
  * SQL errors.
+ *
+ * "D1 DB is overloaded" is the same kind of failure. D1 refused the statement
+ * because the database had already spent its 10-second budget, so the statement
+ * did not run. Retrying it is safe for callers that upsert, insert-or-ignore,
+ * or set absolute column values. It is not safe for a fence that treats
+ * "0 rows changed" as "someone else won" — those callers retry the statement
+ * only, and still decide the winner from `meta.changes` of the attempt that
+ * returned.
  */
 export function isTransientD1Error(error: unknown): boolean {
   const message = (error instanceof Error ? error.message : String(error)).toLowerCase();
@@ -24,6 +32,7 @@ export function isTransientD1Error(error: unknown): boolean {
     "internal error",
     "storage caused object to be reset",
     "reset because its code was updated",
+    "d1 db is overloaded",
   ].some((fragment) => message.includes(fragment));
 }
 
