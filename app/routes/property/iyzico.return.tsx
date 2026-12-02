@@ -9,6 +9,7 @@ import { getIyzicoConfig } from "~/lib/overrides.server";
 import { retrieveCheckoutForm } from "~/lib/iyzico.server";
 import { basePath, homePath } from "~/lib/base";
 import { resolveRequestProperty } from "~/lib/property-scope.server";
+import { BOOKING_TRACE_EVENTS, logBookingTrace, outcomeOfRecord, safeTraceError, traceErrorKind, tracePayment } from "~/lib/booking-trace";
 
 // Where iyzico sends the guest — and its notification — after the hosted form.
 //
@@ -22,8 +23,11 @@ import { resolveRequestProperty } from "~/lib/property-scope.server";
 // token is only a lookup key, and everything the booking is finalized against
 // comes back from iyzico's own API.
 async function handle(request: Request, params: { channelId?: string }): Promise<Response> {
+  const started = Date.now();
   const url = new URL(request.url);
   const ref = url.searchParams.get("ref") || "";
+  const trace = (fields: Omit<Parameters<typeof logBookingTrace>[0], "event" | "reference" | "provider" | "duration_ms">) =>
+    logBookingTrace({ event: BOOKING_TRACE_EVENTS.iyzicoReturn, reference: ref, provider: "iyzico", duration_ms: Date.now() - started, ...fields });
   let token = url.searchParams.get("token") || "";
   if (request.method === "POST") {
     try {
@@ -34,7 +38,10 @@ async function handle(request: Request, params: { channelId?: string }): Promise
       // token is handled below like any other unfinishable return.
     }
   }
-  if (!ref) throw redirect(homePath(params.channelId));
+  if (!ref) {
+    trace({ outcome: "error", error: "missing ref", http_status: 302 });
+    throw redirect(homePath(params.channelId));
+  }
 
   const base = basePath(params.channelId);
   const pid = await resolveRequestProperty(params.channelId, request);
@@ -60,9 +67,13 @@ async function handle(request: Request, params: { channelId?: string }): Promise
   const already = await getBookingByReference(pid, ref);
   if (already) {
     await deletePending(ref);
+    trace({ pid, ...tracePayment(already.payment), pending_found: true, outcome: outcomeOfRecord(already), http_status: 302 });
     throw redirect(outcomeUrl(already));
   }
-  if (!pending) throw redirect(homePath(params.channelId));
+  if (!pending) {
+    trace({ pid, pending_found: false, outcome: "no_pending", error: "pending KV missing", error_kind: "pending_missing", http_status: 302 });
+    throw redirect(homePath(params.channelId));
+  }
 
   // Back to checkout with the cart intact when the payment can't be confirmed.
   // `sim` is an outcome flag for the confirmation page, not a checkout input.
@@ -77,29 +88,39 @@ async function handle(request: Request, params: { channelId?: string }): Promise
   let payment;
   try {
     payment = paymentFromIyzico(iyzico, ref, await retrieveCheckoutForm(iyzico, token));
-  } catch {
+  } catch (e) {
+    const message = safeTraceError(e);
+    trace({ pid, pending_found: true, outcome: "error", error: message, error_kind: traceErrorKind(e, message), http_status: 302 });
     throw redirect(checkoutUrl);
   }
   // Not paid, still under fraud review, unsigned, or a token belonging to some
   // other booking — all the same answer here: nothing is confirmed.
-  if (!payment) throw redirect(checkoutUrl);
+  if (!payment) {
+    trace({ pid, pending_found: true, outcome: "error", error: "payment not complete", error_kind: "unpaid", http_status: 302 });
+    throw redirect(checkoutUrl);
+  }
 
   let record;
   try {
     record = await finalizeBooking(pending, payment, pending.origin);
   } catch (e) {
+    const message = safeTraceError(e);
+    const kind = traceErrorKind(e, message);
     if (e instanceof SessionBindError) {
       // The charge doesn't match the stay. iyzico refunds are the hotel's to
       // make by hand, so the money is flagged for them and the guest is told
       // plainly — not "refunded", which would be untrue and invite a second
       // payment.
       await rejectMismatchedIyzicoPayment(iyzico, payment, ref, e);
+      trace({ pid, ...tracePayment(payment), pending_found: true, outcome: "rejected", error: message, error_kind: "bind", http_status: 302 });
       back.set("notice", "held");
       throw redirect(`${base}/checkout?${back.toString()}`);
     }
+    trace({ pid, ...tracePayment(payment), pending_found: true, outcome: "error", error: message, error_kind: kind, http_status: 500 });
     throw e;
   }
   await deletePending(ref);
+  trace({ pid, ...tracePayment(record.payment), pending_found: true, outcome: outcomeOfRecord(record), http_status: 302 });
   throw redirect(outcomeUrl(record));
 }
 

@@ -3,6 +3,7 @@ import { getVivaConfig } from "~/lib/overrides.server";
 import { extractOrderCode, retrieveVivaWebhookKey, VIVA_EVENT_PAYMENT_CREATED } from "~/lib/viva.server";
 import { finalizeFromVivaOrder } from "~/lib/booking-finalize.server";
 import { isTransientD1Error } from "~/lib/d1.server";
+import { BOOKING_TRACE_EVENTS, logBookingTrace, outcomeOfRecord, safeTraceError, traceErrorKind, tracePayment } from "~/lib/booking-trace";
 
 // /api/viva-webhook/:propertyId — per-property because Viva webhooks are
 // per-merchant. The :propertyId is the internal id (a UUID, effectively
@@ -40,6 +41,7 @@ interface VivaEvent {
 // commit, and Viva retries non-2xx. Stripe's webhook is left throwing, which
 // already makes Stripe retry.
 export async function action({ params, request }: Route.ActionArgs) {
+  const started = Date.now();
   const viva = await getVivaConfig(params.propertyId ?? "");
   if (!viva) return Response.json({ ok: false }, { status: 404 });
 
@@ -59,10 +61,44 @@ export async function action({ params, request }: Route.ActionArgs) {
     const transactionId = event.EventData?.TransactionId;
     if (orderCode && transactionId) {
       try {
-        await finalizeFromVivaOrder(orderCode, transactionId);
+        const record = await finalizeFromVivaOrder(orderCode, transactionId);
+        logBookingTrace({
+          event: BOOKING_TRACE_EVENTS.vivaWebhook,
+          reference: record?.reference,
+          pid: params.propertyId,
+          provider: "viva",
+          order_code: orderCode,
+          transaction_id: transactionId,
+          ...tracePayment(record?.payment),
+          payment_id: record?.payment?.transactionId || transactionId,
+          pending_found: Boolean(record),
+          outcome: record ? outcomeOfRecord(record) : "no_pending",
+          error: record ? undefined : "pending KV missing or payment not complete",
+          error_kind: record ? undefined : "pending_missing",
+          http_status: 200,
+          duration_ms: Date.now() - started,
+        });
       } catch (e) {
-        console.log(`[viva-webhook] finalize failed order=${orderCode}: ${e instanceof Error ? e.message : e}`);
-        if (isTransientD1Error(e)) {
+        // A bind failure has already been refunded, so it stays 200. D1
+        // overload is 503 so Viva retries, and the trace records that status.
+        const message = safeTraceError(e);
+        const kind = traceErrorKind(e, message);
+        const retry = isTransientD1Error(e);
+        console.log(`[viva-webhook] finalize failed order=${orderCode}: ${message}`);
+        logBookingTrace({
+          event: BOOKING_TRACE_EVENTS.vivaWebhook,
+          pid: params.propertyId,
+          provider: "viva",
+          order_code: orderCode,
+          transaction_id: transactionId,
+          payment_id: transactionId,
+          outcome: kind === "bind" ? "rejected" : "error",
+          error: message,
+          error_kind: kind,
+          http_status: retry ? 503 : 200,
+          duration_ms: Date.now() - started,
+        });
+        if (retry) {
           return Response.json({ ok: false, error: "storage temporarily unavailable" }, { status: 503 });
         }
       }

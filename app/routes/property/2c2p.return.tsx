@@ -9,6 +9,7 @@ import { getC2pConfig } from "~/lib/overrides.server";
 import { inquireC2pPayment } from "~/lib/2c2p.server";
 import { basePath, homePath } from "~/lib/base";
 import { resolveRequestProperty } from "~/lib/property-scope.server";
+import { BOOKING_TRACE_EVENTS, logBookingTrace, outcomeOfRecord, safeTraceError, traceErrorKind, tracePayment } from "~/lib/booking-trace";
 
 // Where 2C2P sends the guest after its hosted page (frontendReturnUrl).
 //
@@ -24,9 +25,15 @@ import { resolveRequestProperty } from "~/lib/property-scope.server";
 // same way, so this leg is idempotent: whichever arrives second finds the
 // booking already recorded and just redirects to it.
 async function handle(request: Request, params: { channelId?: string }): Promise<Response> {
+  const started = Date.now();
   const url = new URL(request.url);
   const ref = url.searchParams.get("ref") || "";
-  if (!ref) throw redirect(homePath(params.channelId));
+  const trace = (fields: Omit<Parameters<typeof logBookingTrace>[0], "event" | "reference" | "provider" | "duration_ms">) =>
+    logBookingTrace({ event: BOOKING_TRACE_EVENTS.c2pReturn, reference: ref, provider: "2c2p", duration_ms: Date.now() - started, ...fields });
+  if (!ref) {
+    trace({ outcome: "error", error: "missing ref", http_status: 302 });
+    throw redirect(homePath(params.channelId));
+  }
 
   const base = basePath(params.channelId);
   const pid = await resolveRequestProperty(params.channelId, request);
@@ -52,9 +59,13 @@ async function handle(request: Request, params: { channelId?: string }): Promise
   const already = await getBookingByReference(pid, ref);
   if (already) {
     await deletePending(ref);
+    trace({ pid, ...tracePayment(already.payment), pending_found: true, outcome: outcomeOfRecord(already), http_status: 302 });
     throw redirect(outcomeUrl(already));
   }
-  if (!pending) throw redirect(homePath(params.channelId));
+  if (!pending) {
+    trace({ pid, pending_found: false, outcome: "no_pending", error: "pending KV missing", error_kind: "pending_missing", http_status: 302 });
+    throw redirect(homePath(params.channelId));
+  }
 
   // Back to checkout with the cart intact when the payment can't be confirmed
   // (cancelled on 2C2P's page, declined, still pending). `sim` is an outcome
@@ -69,26 +80,36 @@ async function handle(request: Request, params: { channelId?: string }): Promise
   let payment;
   try {
     payment = paymentFromC2p(c2p, ref, await inquireC2pPayment(c2p, ref));
-  } catch {
+  } catch (e) {
+    const message = safeTraceError(e);
+    trace({ pid, pending_found: true, outcome: "error", error: message, error_kind: traceErrorKind(e, message), http_status: 302 });
     throw redirect(checkoutUrl);
   }
-  if (!payment) throw redirect(checkoutUrl);
+  if (!payment) {
+    trace({ pid, pending_found: true, outcome: "error", error: "payment not complete", error_kind: "unpaid", http_status: 302 });
+    throw redirect(checkoutUrl);
+  }
 
   let record;
   try {
     record = await finalizeBooking(pending, payment, pending.origin);
   } catch (e) {
+    const message = safeTraceError(e);
+    const kind = traceErrorKind(e, message);
     if (e instanceof SessionBindError) {
       // The charge doesn't match the stay. There is no refund API on this
       // gateway, so the money is flagged for the hotel and the guest is told
       // plainly — not "refunded", which would be untrue.
       await rejectMismatchedC2pPayment(c2p, payment, ref, e);
+      trace({ pid, ...tracePayment(payment), pending_found: true, outcome: "rejected", error: message, error_kind: "bind", http_status: 302 });
       back.set("notice", "held");
       throw redirect(`${base}/checkout?${back.toString()}`);
     }
+    trace({ pid, ...tracePayment(payment), pending_found: true, outcome: "error", error: message, error_kind: kind, http_status: 500 });
     throw e;
   }
   await deletePending(ref);
+  trace({ pid, ...tracePayment(record.payment), pending_found: true, outcome: outcomeOfRecord(record), http_status: 302 });
   throw redirect(outcomeUrl(record));
 }
 

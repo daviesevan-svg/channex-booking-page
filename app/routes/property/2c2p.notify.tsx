@@ -2,6 +2,7 @@ import type { Route } from "./+types/2c2p.notify";
 import { finalizeFromC2pInvoice } from "~/lib/booking-finalize.server";
 import { resolveRequestPropertyOrNull } from "~/lib/property-scope.server";
 import { isTransientD1Error } from "~/lib/d1.server";
+import { BOOKING_TRACE_EVENTS, logBookingTrace, outcomeOfRecord, safeTraceError, traceErrorKind, tracePayment } from "~/lib/booking-trace";
 
 // 2C2P's server-to-server result (backendReturnUrl) — the backstop for a guest
 // who paid and closed the tab before the return leg. Given per payment, so it
@@ -18,6 +19,7 @@ import { isTransientD1Error } from "~/lib/d1.server";
 // refused. D1 overload is 503: nothing was committed, and 2C2P retries
 // non-2xx. The guest return leg re-verifies either way. Stripe is unchanged.
 export async function action({ request, params }: Route.ActionArgs) {
+  const started = Date.now();
   const url = new URL(request.url);
   const ref = url.searchParams.get("ref") || "";
   if (!ref) return Response.json({ ok: false, error: "missing ref" }, { status: 400 });
@@ -25,12 +27,39 @@ export async function action({ request, params }: Route.ActionArgs) {
   if (!pid) return Response.json({ ok: false }, { status: 404 });
   try {
     const record = await finalizeFromC2pInvoice(pid, ref);
+    logBookingTrace({
+      event: BOOKING_TRACE_EVENTS.c2pNotify,
+      reference: ref,
+      pid,
+      provider: "2c2p",
+      ...tracePayment(record?.payment),
+      payment_id: record?.payment?.transactionId || ref,
+      pending_found: Boolean(record),
+      outcome: record ? outcomeOfRecord(record) : "no_pending",
+      error: record ? undefined : "pending KV missing or payment not complete",
+      error_kind: record ? undefined : "pending_missing",
+      http_status: 200,
+      duration_ms: Date.now() - started,
+    });
     return Response.json({ received: true, finalized: Boolean(record) });
   } catch (e) {
-    console.log(`[2c2p-notify] finalize failed ref=${ref} pid=${pid}: ${e instanceof Error ? e.message : e}`);
-    if (isTransientD1Error(e)) {
-      return Response.json({ received: false, finalized: false }, { status: 503 });
-    }
+    const message = safeTraceError(e);
+    const kind = traceErrorKind(e, message);
+    const retry = isTransientD1Error(e);
+    console.log(`[2c2p-notify] finalize failed ref=${ref} pid=${pid}: ${message}`);
+    logBookingTrace({
+      event: BOOKING_TRACE_EVENTS.c2pNotify,
+      reference: ref,
+      pid,
+      provider: "2c2p",
+      payment_id: ref,
+      outcome: kind === "bind" ? "rejected" : "error",
+      error: message,
+      error_kind: kind,
+      http_status: retry ? 503 : 200,
+      duration_ms: Date.now() - started,
+    });
+    if (retry) return Response.json({ received: false, finalized: false }, { status: 503 });
     return Response.json({ received: true, finalized: false });
   }
 }
