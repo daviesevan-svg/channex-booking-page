@@ -48,6 +48,7 @@ import { createC2pPayment } from "~/lib/2c2p.server";
 import { activeGateway, canSaveCard } from "~/lib/payments.server";
 import { stashPending, stashVivaOrder } from "~/lib/pending-bookings.server";
 import { afterCommit, finalizeBooking } from "~/lib/booking-finalize.server";
+import { BOOKING_TRACE_EVENTS, logBookingTrace, outcomeOfRecord, safeTraceError, traceErrorKind } from "~/lib/booking-trace";
 import { preparePendingBooking } from "~/lib/booking-create.server";
 import { reservationHotelJsonLd } from "~/lib/hotel-jsonld.server";
 import { hotelReservationScope, navStage } from "~/lib/nav-tags";
@@ -518,6 +519,17 @@ export async function action({ params, request }: Route.ActionArgs) {
   // URL is cross-origin and was always a document navigation anyway.
   if (resolved.kind === "redirect") throw (resolved.document ? redirectDocument : redirect)(resolved.url);
   const reference = resolved.reference;
+  const traceStarted = Date.now();
+  const traceSubmit = (fields: Omit<Parameters<typeof logBookingTrace>[0], "event" | "reference" | "pid" | "duration_ms">) =>
+    logBookingTrace({
+      event: BOOKING_TRACE_EVENTS.checkoutSubmit,
+      reference,
+      pid: stay.channelId,
+      amount: dueAfterVoucher,
+      currency: stay.currency,
+      duration_ms: Date.now() - traceStarted,
+      ...fields,
+    });
 
   // Throttle new booking creation per client — not replays of a stay we
   // already accepted. The endpoint is anonymous, and every new booking
@@ -589,7 +601,10 @@ export async function action({ params, request }: Route.ActionArgs) {
   // simulated finalize below.
   // A paid rate with no way to charge must not book unpaid. A guarantee-only
   // rate without Stripe just books without a card (no-show cover is optional).
-  if (live && dueAfterVoucher > 0 && !gateway) return { paymentError: "not_connected" as const };
+  if (live && dueAfterVoucher > 0 && !gateway) {
+    traceSubmit({ outcome: "error", error: "payment not connected", http_status: 200 });
+    return { paymentError: "not_connected" as const };
+  }
   const goesToGateway = Boolean(live && gateway && (dueAfterVoucher > 0 || gateway.kind === "stripe"));
 
   // Reserve the voucher amount before any payment/booking side effects: a hold
@@ -640,8 +655,9 @@ export async function action({ params, request }: Route.ActionArgs) {
       // they can't carry the reference — the order-code mapping stashed here is
       // how the return leg (and the webhook) finds this checkout again.
       let payUrl: string;
+      let orderCode = "";
       try {
-        const orderCode = await createVivaOrder(gateway.viva, {
+        orderCode = await createVivaOrder(gateway.viva, {
           amountMinor: toVivaMinor(dueAfterVoucher),
           // Kept short on purpose: Viva passes it to MB WAY, which refuses
           // 70+ characters (createVivaOrder strips it to letters/digits too).
@@ -666,10 +682,12 @@ export async function action({ params, request }: Route.ActionArgs) {
         );
         if (voucherHold) await releaseGiftHold(stay.channelId, voucherHold.code, reference);
         await releaseCheckoutIntent(stay.channelId, fingerprint);
+        traceSubmit({ provider: "viva", pending_found: true, outcome: "error", error: safeTraceError(e), error_kind: traceErrorKind(e), http_status: 200 });
         return { paymentError: "failed" as const };
       }
       await stashPending(reference, { ...pending, paymentUrl: payUrl });
       await writeWebCheckoutIdem(stay.channelId, fingerprint, { kind: "payment", reference, url: payUrl });
+      traceSubmit({ provider: "viva", order_code: orderCode, payment_id: orderCode, pending_found: true, outcome: "pending_payment", http_status: 302 });
       throw redirect(payUrl);
     }
 
@@ -706,10 +724,12 @@ export async function action({ params, request }: Route.ActionArgs) {
         );
         if (voucherHold) await releaseGiftHold(stay.channelId, voucherHold.code, reference);
         await releaseCheckoutIntent(stay.channelId, fingerprint);
+        traceSubmit({ provider: "iyzico", pending_found: true, outcome: "error", error: safeTraceError(e), error_kind: traceErrorKind(e), http_status: 200 });
         return { paymentError: "failed" as const };
       }
       await stashPending(reference, { ...pending, paymentUrl: payUrl });
       await writeWebCheckoutIdem(stay.channelId, fingerprint, { kind: "payment", reference, url: payUrl });
+      traceSubmit({ provider: "iyzico", pending_found: true, outcome: "pending_payment", http_status: 302 });
       throw redirect(payUrl);
     }
 
@@ -737,10 +757,12 @@ export async function action({ params, request }: Route.ActionArgs) {
         );
         if (voucherHold) await releaseGiftHold(stay.channelId, voucherHold.code, reference);
         await releaseCheckoutIntent(stay.channelId, fingerprint);
+        traceSubmit({ provider: "2c2p", pending_found: true, outcome: "error", error: safeTraceError(e), error_kind: traceErrorKind(e), http_status: 200 });
         return { paymentError: "failed" as const };
       }
       await stashPending(reference, { ...pending, paymentUrl: payUrl });
       await writeWebCheckoutIdem(stay.channelId, fingerprint, { kind: "payment", reference, url: payUrl });
+      traceSubmit({ provider: "2c2p", payment_id: reference, pending_found: true, outcome: "pending_payment", http_status: 302 });
       throw redirect(payUrl);
     }
 
@@ -781,15 +803,18 @@ export async function action({ params, request }: Route.ActionArgs) {
       );
       if (voucherHold) await releaseGiftHold(stay.channelId, voucherHold.code, reference);
       await releaseCheckoutIntent(stay.channelId, fingerprint);
+      traceSubmit({ provider: "stripe", pending_found: true, outcome: "error", error: safeTraceError(e), error_kind: traceErrorKind(e), http_status: 200 });
       return { paymentError: "failed" as const };
     }
     if (!sessionUrl) {
       if (voucherHold) await releaseGiftHold(stay.channelId, voucherHold.code, reference);
       await releaseCheckoutIntent(stay.channelId, fingerprint);
+      traceSubmit({ provider: "stripe", pending_found: true, outcome: "error", error: "stripe session missing url", http_status: 200 });
       return { paymentError: "failed" as const };
     }
     await stashPending(reference, { ...pending, paymentUrl: sessionUrl });
     await writeWebCheckoutIdem(stay.channelId, fingerprint, { kind: "payment", reference, url: sessionUrl });
+    traceSubmit({ provider: "stripe", pending_found: true, outcome: "pending_payment", http_status: 302 });
     throw redirect(sessionUrl);
   }
 
@@ -797,6 +822,7 @@ export async function action({ params, request }: Route.ActionArgs) {
   const record = await finalizeBooking(pending, undefined, url.origin);
   if (record.status === "failed") {
     await releaseCheckoutIntent(stay.channelId, fingerprint);
+    traceSubmit({ pending_found: false, outcome: "failed", error: record.error, http_status: 200 });
     return { bookingError: record.error };
   }
   // Also after the commit: a KV blip recording the idempotency marker costs a
@@ -822,6 +848,7 @@ export async function action({ params, request }: Route.ActionArgs) {
   //
   // A document redirect is a plain GET against the current deployment: no
   // manifest lookup, no route discovery, no chunks from a build that is gone.
+  traceSubmit({ pending_found: false, outcome: outcomeOfRecord(record), http_status: 303 });
   return redirectDocument(`${base}/confirmation/${reference}?${next.toString()}`);
 }
 

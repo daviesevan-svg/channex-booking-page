@@ -44,6 +44,14 @@ import { getVivaOrder } from "./pending-bookings.server";
 import { dispatchWebhook } from "./webhooks.server";
 import { queueFunnelEvent } from "./funnel-analytics.server";
 import { serializeBooking } from "./api-serialize";
+import {
+  BOOKING_TRACE_EVENTS,
+  logBookingTrace,
+  outcomeOfRecord,
+  safeTraceError,
+  traceErrorKind,
+  tracePayment,
+} from "./booking-trace";
 
 const idOf = (v: unknown): string | undefined =>
   typeof v === "string" ? v : v && typeof v === "object" ? (v as { id?: string }).id : undefined;
@@ -236,17 +244,57 @@ async function holdMismatchedPayment(
  *  routes/property/2c2p.return.tsx). Idempotent, so both firing is safe.
  *  Returns null when nothing is pending or the payment isn't complete. */
 export async function finalizeFromC2pInvoice(pid: string, ref: string): Promise<BookingRecord | null> {
+  const started = Date.now();
   const pending = await getPending(ref);
-  if (!pending || pending.pid !== pid) return null;
+  if (!pending || pending.pid !== pid) {
+    logBookingTrace({
+      event: BOOKING_TRACE_EVENTS.finalize,
+      reference: ref,
+      pid,
+      provider: "2c2p",
+      pending_found: false,
+      outcome: "no_pending",
+      error: "pending KV missing",
+      error_kind: "pending_missing",
+      duration_ms: Date.now() - started,
+    });
+    return null;
+  }
   const c2p = await getC2pConfig(pid);
   if (!c2p) return null; // disconnected mid-checkout — the operator's problem, don't guess
   const payment = paymentFromC2p(c2p, ref, await inquireC2pPayment(c2p, ref));
-  if (!payment) return null;
+  if (!payment) {
+    logBookingTrace({
+      event: BOOKING_TRACE_EVENTS.finalize,
+      reference: ref,
+      pid,
+      provider: "2c2p",
+      pending_found: true,
+      outcome: "error",
+      error: "payment not complete",
+      error_kind: "unpaid",
+      duration_ms: Date.now() - started,
+    });
+    return null;
+  }
   let record: BookingRecord;
   try {
     record = await finalizeBooking(pending, payment, pending.origin);
   } catch (e) {
-    if (e instanceof SessionBindError) await rejectMismatchedC2pPayment(c2p, payment, ref, e);
+    if (e instanceof SessionBindError) {
+      await rejectMismatchedC2pPayment(c2p, payment, ref, e);
+      logBookingTrace({
+        event: BOOKING_TRACE_EVENTS.finalize,
+        reference: ref,
+        pid,
+        ...tracePayment(payment),
+        pending_found: true,
+        outcome: "rejected",
+        error: safeTraceError(e),
+        error_kind: "bind",
+        duration_ms: Date.now() - started,
+      });
+    }
     throw e;
   }
   await deletePending(ref);
@@ -258,20 +306,80 @@ export async function finalizeFromC2pInvoice(pid: string, ref: string): Promise<
  *  the webhook — idempotent, so both firing is safe. Returns null when nothing
  *  is pending (already finalized / expired) or the payment isn't complete. */
 export async function finalizeFromVivaOrder(orderCode: string, transactionId: string): Promise<BookingRecord | null> {
+  const started = Date.now();
   const order = await getVivaOrder(orderCode);
-  if (!order) return null;
+  if (!order) {
+    logBookingTrace({
+      event: BOOKING_TRACE_EVENTS.finalize,
+      provider: "viva",
+      order_code: orderCode,
+      transaction_id: transactionId,
+      payment_id: transactionId,
+      pending_found: false,
+      outcome: "no_pending",
+      error: "viva order mapping missing",
+      error_kind: "pending_missing",
+      duration_ms: Date.now() - started,
+    });
+    return null;
+  }
   const pending = await getPending(order.ref);
-  if (!pending) return null;
+  if (!pending) {
+    logBookingTrace({
+      event: BOOKING_TRACE_EVENTS.finalize,
+      reference: order.ref,
+      pid: order.pid,
+      provider: "viva",
+      order_code: orderCode,
+      transaction_id: transactionId,
+      payment_id: transactionId,
+      pending_found: false,
+      outcome: "no_pending",
+      error: "pending KV missing",
+      error_kind: "pending_missing",
+      duration_ms: Date.now() - started,
+    });
+    return null;
+  }
   const viva = await getVivaConfig(order.pid);
   if (!viva) return null; // disconnected mid-checkout — the operator's problem, don't guess
   const tx = await retrieveVivaTransaction(viva, transactionId);
   const payment = paymentFromVivaTransaction(viva, orderCode, transactionId, tx);
-  if (!payment) return null;
+  if (!payment) {
+    logBookingTrace({
+      event: BOOKING_TRACE_EVENTS.finalize,
+      reference: order.ref,
+      pid: order.pid,
+      provider: "viva",
+      order_code: orderCode,
+      transaction_id: transactionId,
+      payment_id: transactionId,
+      pending_found: true,
+      outcome: "error",
+      error: "payment not complete",
+      error_kind: "unpaid",
+      duration_ms: Date.now() - started,
+    });
+    return null;
+  }
   let record: BookingRecord;
   try {
     record = await finalizeBooking(pending, payment, pending.origin);
   } catch (e) {
-    if (e instanceof SessionBindError) await rejectMismatchedVivaPayment(viva, payment, order.ref, e);
+    if (e instanceof SessionBindError) {
+      await rejectMismatchedVivaPayment(viva, payment, order.ref, e);
+      logBookingTrace({
+        event: BOOKING_TRACE_EVENTS.finalize,
+        reference: order.ref,
+        pid: order.pid,
+        ...tracePayment(payment),
+        pending_found: true,
+        outcome: "rejected",
+        error: safeTraceError(e),
+        error_kind: "bind",
+        duration_ms: Date.now() - started,
+      });
+    }
     throw e;
   }
   await deletePending(order.ref);
@@ -456,17 +564,63 @@ export async function rejectUnboundStripeSession(
  *  webhook backstop. No-op if nothing pending (already finalized / expired)
  *  or unpaid. Throws SessionBindError if the session is not this pending's. */
 export async function finalizeFromStripeSession(ref: string, sessionId: string): Promise<BookingRecord | null> {
+  const started = Date.now();
   const pending = await getPending(ref);
-  if (!pending) return null;
+  if (!pending) {
+    logBookingTrace({
+      event: BOOKING_TRACE_EVENTS.finalize,
+      reference: ref,
+      provider: "stripe",
+      session_id: sessionId,
+      payment_id: sessionId,
+      pending_found: false,
+      outcome: "no_pending",
+      error: "pending KV missing",
+      error_kind: "pending_missing",
+      duration_ms: Date.now() - started,
+    });
+    return null;
+  }
   const session = await retrieveCheckoutSession(pending.account, sessionId);
   try {
     assertSessionMatchesPending(session, bookingSessionTarget(pending));
   } catch (e) {
-    if (e instanceof SessionBindError) await rejectUnboundStripeSession(pending.account, session, ref, e);
+    if (e instanceof SessionBindError) {
+      await rejectUnboundStripeSession(pending.account, session, ref, e);
+      const failure = traceErrorKind(e);
+      logBookingTrace({
+        event: BOOKING_TRACE_EVENTS.finalize,
+        reference: ref,
+        pid: pending.pid,
+        provider: "stripe",
+        session_id: sessionId,
+        payment_id: sessionId,
+        pending_found: true,
+        outcome: "rejected",
+        error: safeTraceError(e),
+        error_kind: failure,
+        duration_ms: Date.now() - started,
+      });
+    }
     throw e;
   }
   const payment = paymentFromSession(pending.account, sessionId, session);
-  if (!payment) return null;
+  if (!payment) {
+    logBookingTrace({
+      event: BOOKING_TRACE_EVENTS.finalize,
+      reference: ref,
+      pid: pending.pid,
+      provider: "stripe",
+      session_id: sessionId,
+      payment_id: sessionId,
+      pending_found: true,
+      outcome: "error",
+      error: "payment not complete",
+      error_kind: "unpaid",
+      duration_ms: Date.now() - started,
+    });
+    return null;
+  }
   const record = await finalizeBooking(pending, payment, pending.origin);
   await deletePending(ref);
   return record;
@@ -503,7 +657,45 @@ export async function finalizeBooking(
   payment: PaymentInfo | undefined,
   origin: string,
 ): Promise<BookingRecord> {
+  const started = Date.now();
   const { pid, record: draft, live } = pending;
+  const finish = (record: BookingRecord): BookingRecord => {
+    logBookingTrace({
+      event: BOOKING_TRACE_EVENTS.finalize,
+      reference: record.reference,
+      pid,
+      ...tracePayment(record.payment ?? payment),
+      pending_found: true,
+      outcome: outcomeOfRecord(record),
+      error: record.status === "failed" ? record.error : undefined,
+      error_kind: record.status === "failed" && record.error ? traceErrorKind(record.error) : undefined,
+      duration_ms: Date.now() - started,
+    });
+    return record;
+  };
+  try {
+  return await finalizeBookingInner(pending, payment, origin);
+  } catch (e) {
+    const message = safeTraceError(e);
+    logBookingTrace({
+      event: BOOKING_TRACE_EVENTS.finalize,
+      reference: draft.reference,
+      pid,
+      ...tracePayment(payment),
+      pending_found: true,
+      outcome: traceErrorKind(e, message) === "bind" ? "rejected" : "error",
+      error: message,
+      error_kind: traceErrorKind(e, message),
+      duration_ms: Date.now() - started,
+    });
+    throw e;
+  }
+
+  async function finalizeBookingInner(
+    pending: PendingBooking,
+    payment: PaymentInfo | undefined,
+    origin: string,
+  ): Promise<BookingRecord> {
   // Fail closed BEFORE claiming the reference / pushing to Channex. A swapped
   // cheap session (or a setup session on a deposit pending) must not confirm
   // the stay. Missing `payment` is the test-mode / no-gateway path.
@@ -528,7 +720,7 @@ export async function finalizeBooking(
   // URL vs webhook) loses the claim and returns the existing record untouched.
   const provisional: BookingRecord = { ...draft, status: "simulated", inventoryHeld: false, payment };
   const claim = await claimBooking(pid, provisional);
-  if (!claim.won) return claim.existing ?? provisional;
+  if (!claim.won) return finish(claim.existing ?? provisional);
 
   let status: BookingStatus = "simulated";
   let channexId: string | undefined;
@@ -547,13 +739,34 @@ export async function finalizeBooking(
       error = "Rooms are no longer available for these dates.";
       unavailable = true;
     } else {
+      const pushStarted = Date.now();
       try {
         const result = (await pushOpenChannelBooking(channexPayload)) as { reservation_id?: string; id?: string } | undefined;
         channexId = result?.reservation_id || result?.id || undefined;
         status = "confirmed";
+        logBookingTrace({
+          event: BOOKING_TRACE_EVENTS.channexPush,
+          reference: draft.reference,
+          pid,
+          ...tracePayment(payment),
+          pending_found: true,
+          outcome: "confirmed",
+          duration_ms: Date.now() - pushStarted,
+        });
       } catch (e) {
         status = "failed";
         error = e instanceof Error ? e.message : "The channel manager rejected the booking.";
+        logBookingTrace({
+          event: BOOKING_TRACE_EVENTS.channexPush,
+          reference: draft.reference,
+          pid,
+          ...tracePayment(payment),
+          pending_found: true,
+          outcome: "failed",
+          error: safeTraceError(e),
+          error_kind: traceErrorKind(e),
+          duration_ms: Date.now() - pushStarted,
+        });
       }
     }
   }
@@ -643,7 +856,8 @@ export async function finalizeBooking(
     // iyzico/2C2P, or the refund failed) refund to follow, with the hotel told.
     await afterCommit(draft.reference, "booking-failed email", () => sendBookingFailedEmail(pid, record, origin));
   }
-  return record;
+  return finish(record);
+  }
 }
 
 /** Re-attempt the Channex push for a booking that failed. On success, flips it to

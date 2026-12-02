@@ -7,6 +7,7 @@ import type { ResolvedExtra } from "./extras";
 import { getConfigKV } from "./config.server";
 import { db, d1Retry, schemaOnce } from "./d1.server";
 import { succeedOnce } from "./succeed-once.server";
+import { BOOKING_TRACE_EVENTS, logBookingTrace, safeTraceError, traceErrorKind } from "./booking-trace";
 
 /** Per-(room, night) availability units a stay occupies — for decrement on
  *  booking and restore on cancel. */
@@ -425,26 +426,49 @@ export async function claimBooking(
   pid: string,
   record: BookingRecord,
 ): Promise<{ won: true } | { won: false; existing: BookingRecord | undefined }> {
-  await d1Retry(() => ready(pid));
-  // INSERT OR IGNORE. `won` is ONLY meta.changes === 1 on the attempt that
-  // returned. A retry after a commit-then-throw sees the conflict and loses,
-  // so a second caller (or this same call, retried) does not send a second
-  // email or push a second Channex booking. An overload that rejects the
-  // statement before commit is retried and can still win.
-  const res = await d1Retry(() =>
-    db()
-      .prepare(
-        `INSERT INTO booking (pid,id,reference,email,created_at,lifecycle,status,checkout,json)
-         VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
-      )
-      .bind(...rowValues(pid, record))
-      .run(),
-  );
-  if (res.meta?.changes === 1) return { won: true };
-  const existing = await d1Retry(() =>
-    db().prepare(`SELECT json FROM booking WHERE pid=? AND reference=?`).bind(pid, record.reference).first<Row>(),
-  );
-  return { won: false, existing: existing ? (JSON.parse(existing.json) as BookingRecord) : undefined };
+  const started = Date.now();
+  const trace = (outcome: "claimed" | "duplicate" | "error", error?: unknown) => {
+    const message = error == null ? undefined : safeTraceError(error);
+    logBookingTrace({
+      event: BOOKING_TRACE_EVENTS.claim,
+      reference: record.reference,
+      pid,
+      outcome,
+      error: message,
+      error_kind: error == null ? undefined : traceErrorKind(error, message),
+      duration_ms: Date.now() - started,
+    });
+  };
+  try {
+    await d1Retry(() => ready(pid));
+    // INSERT OR IGNORE. `won` is ONLY meta.changes === 1 on the attempt that
+    // returned. A retry after a commit-then-throw sees the conflict and loses,
+    // so a second caller (or this same call, retried) does not send a second
+    // email or push a second Channex booking. An overload that rejects the
+    // statement before commit is retried and can still win. The trace runs
+    // once, after retries are exhausted or the claim settles.
+    const res = await d1Retry(() =>
+      db()
+        .prepare(
+          `INSERT INTO booking (pid,id,reference,email,created_at,lifecycle,status,checkout,json)
+           VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
+        )
+        .bind(...rowValues(pid, record))
+        .run(),
+    );
+    if (res.meta?.changes === 1) {
+      trace("claimed");
+      return { won: true };
+    }
+    const existing = await d1Retry(() =>
+      db().prepare(`SELECT json FROM booking WHERE pid=? AND reference=?`).bind(pid, record.reference).first<Row>(),
+    );
+    trace("duplicate");
+    return { won: false, existing: existing ? (JSON.parse(existing.json) as BookingRecord) : undefined };
+  } catch (e) {
+    trace("error", e);
+    throw e;
+  }
 }
 
 /** Patch a stored booking by id. Returns the updated record, or undefined. */
