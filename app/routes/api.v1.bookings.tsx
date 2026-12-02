@@ -38,6 +38,7 @@ import { claimWindow, rateLimit } from "~/lib/rate-limit.server";
 import { apiBookingChargePath } from "~/lib/api-booking-charge";
 import { buildCheckoutSessionParams, createCheckoutSession } from "~/lib/stripe.server";
 import { toStripeMinor } from "~/lib/money";
+import { apiGuestSchema, apiPromoCodeSchema, extraInfoSchema } from "~/lib/guest-fields";
 
 // A booking that takes no card at all holds real inventory with nothing
 // securing it and nothing to refund, so it gets its own much tighter ceiling on
@@ -62,11 +63,11 @@ const ExtraSel = z.object({
   extra_id: z.string().min(1),
   option_id: z.string().min(1).optional(),
   qty: z.number().int().min(1).max(99).optional(),
-  /** Values for the extra's info fields, keyed by field id. */
-  info: z.record(z.string(), z.string()).optional(),
+  /** Values for the extra's info fields, keyed by field id. Each answer is capped. */
+  info: extraInfoSchema.optional(),
 });
 
-const Body = z.object({
+export const Body = z.object({
   checkin: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   checkout: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   // currency is intentionally NOT accepted — prices are always the property's own
@@ -85,15 +86,8 @@ const Body = z.object({
     .min(1),
   /** Booking-scoped add-ons, offered once for the whole stay. */
   extras: z.array(ExtraSel).optional(),
-  guest: z.object({
-    first_name: z.string().min(1),
-    last_name: z.string().min(1),
-    email: z.string().email(),
-    phone: z.string().min(3),
-    arrival: z.string().optional(),
-    requests: z.string().optional(),
-  }),
-  promo_code: z.string().optional(),
+  guest: apiGuestSchema,
+  promo_code: apiPromoCodeSchema,
   marketing_opt_in: z.boolean().optional(),
 });
 

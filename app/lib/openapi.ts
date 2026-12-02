@@ -80,10 +80,10 @@ const booking = {
     guest: {
       type: "object",
       properties: {
-        first_name: { type: "string", minLength: 1 },
-        last_name: { type: "string", minLength: 1 },
-        email: { type: "string", format: "email" },
-        phone: { type: "string", minLength: 3 },
+        first_name: { type: "string", minLength: 1, maxLength: 100 },
+        last_name: { type: "string", minLength: 1, maxLength: 100 },
+        email: { type: "string", format: "email", maxLength: 254 },
+        phone: { type: "string", minLength: 3, maxLength: 40 },
       },
     },
     rooms: {
@@ -618,7 +618,7 @@ export const openApiSpec = {
           extra_id: uuid,
           option_id: { ...uuidNullable, description: "Required when the extra has options (configurable)." },
           qty: { type: "integer", minimum: 1, maximum: 99, default: 1, description: "Must not exceed the extra's max_qty (see GET /v1/extras)." },
-          info: { type: "object", additionalProperties: { type: "string" }, description: "Values for the extra's info fields, keyed by field id. Required fields must be non-empty." },
+          info: { type: "object", additionalProperties: { type: "string", maxLength: 500 }, description: "Values for the extra's info fields, keyed by field id. Required fields must be non-empty. Each answer is at most 500 characters; a longer one is a 422 invalid_request." },
         },
       },
       BookingCreate: {
@@ -647,24 +647,26 @@ export const openApiSpec = {
             type: "object",
             required: ["first_name", "last_name", "email", "phone"],
             properties: {
-              first_name: { type: "string", minLength: 1 },
-              last_name: { type: "string", minLength: 1 },
-              email: { type: "string", format: "email" },
-              phone: { type: "string", minLength: 3 },
+              first_name: { type: "string", minLength: 1, maxLength: 100 },
+              last_name: { type: "string", minLength: 1, maxLength: 100 },
+              email: { type: "string", format: "email", maxLength: 254 },
+              phone: { type: "string", minLength: 3, maxLength: 40 },
               arrival: {
                 type: "string",
+                maxLength: 50,
                 example: "15:00",
                 description:
-                  'Estimated arrival time — send 24h "HH:MM" (e.g. "15:00"). Free text is tolerated: a recognisable time ("3pm", "16h30") is normalized into the PMS arrival-hour field, and text that says more than a bare HH:MM is also forwarded to the property\'s PMS as a booking note.',
+                  'Estimated arrival time — send 24h "HH:MM" (e.g. "15:00"), at most 50 characters. Free text is tolerated: a recognisable time ("3pm", "16h30") is normalized into the PMS arrival-hour field, and text that says more than a bare HH:MM is also forwarded to the property\'s PMS as a booking note.',
               },
               requests: {
                 type: "string",
+                maxLength: 2000,
                 description:
-                  "Special requests, free text. Forwarded to the property's PMS as a booking note (whitespace collapsed, first 500 characters).",
+                  "Special requests, free text, at most 2000 characters. Forwarded to the property's PMS as a booking note (whitespace collapsed, first 500 characters). A longer value is a 422 invalid_request, not truncated.",
               },
             },
           },
-          promo_code: { type: "string" },
+          promo_code: { type: "string", maxLength: 64 },
           marketing_opt_in: { type: "boolean" },
         },
       },

@@ -20,6 +20,7 @@ import { resolveRequestProperty } from "~/lib/property-scope.server";
 import { guestLang } from "~/lib/overrides.server";
 import { useSlots } from "~/components/site-style";
 import { cx } from "~/lib/site-style";
+import { GUEST_LIMITS, guestFieldsTooLong } from "~/lib/guest-limits";
 
 export async function loader({ params, request }: Route.LoaderArgs) {
   const base = basePath(params.channelId);
@@ -69,6 +70,9 @@ export async function action({ params, request }: Route.ActionArgs) {
   };
   if (!/^\d{4}-\d{2}-\d{2}$/.test(checkin)) return { error: "Pick a check-in date." };
   if (!roomId) return { error: "Pick a room." };
+  if (guestFieldsTooLong(guest)) {
+    return { error: "Please shorten the guest details — a name, email, phone number, or special request is too long." };
+  }
   if (!guest.firstName || !guest.lastName) return { error: "Enter the guest's name." };
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(guest.email)) return { error: "Enter a valid email address." };
 
@@ -213,23 +217,23 @@ export default function VoucherBook({ loaderData, actionData, params }: Route.Co
             <div className={cx("grid grid-cols-1 gap-4", s.card, "p-5 sm:grid-cols-2")}>
               <label className="block text-caption font-semibold text-secondary">
                 {tr.t("firstName")}
-                <input name="firstName" required defaultValue={recipientName?.split(/\s+/)[0] ?? ""} className={input} />
+                <input name="firstName" required maxLength={GUEST_LIMITS.firstName} defaultValue={recipientName?.split(/\s+/)[0] ?? ""} className={input} />
               </label>
               <label className="block text-caption font-semibold text-secondary">
                 {tr.t("lastName")}
-                <input name="lastName" required defaultValue={recipientName?.split(/\s+/).slice(1).join(" ") ?? ""} className={input} />
+                <input name="lastName" required maxLength={GUEST_LIMITS.lastName} defaultValue={recipientName?.split(/\s+/).slice(1).join(" ") ?? ""} className={input} />
               </label>
               <label className="block text-caption font-semibold text-secondary">
                 {tr.t("email")}
-                <input name="email" type="email" required className={input} />
+                <input name="email" type="email" required maxLength={GUEST_LIMITS.email} className={input} />
               </label>
               <label className="block text-caption font-semibold text-secondary">
                 {tr.t("phone")}
-                <input name="phone" className={input} />
+                <input name="phone" maxLength={GUEST_LIMITS.phone} className={input} />
               </label>
               <label className="block text-caption font-semibold text-secondary sm:col-span-2">
                 {tr.t("specialRequests")}
-                <textarea name="requests" rows={2} className={`${input} resize-y`} />
+                <textarea name="requests" rows={2} maxLength={GUEST_LIMITS.requests} className={`${input} resize-y`} />
               </label>
             </div>
           </section>

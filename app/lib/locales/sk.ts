@@ -358,6 +358,8 @@ const SK: Dict = {
   confirming: "Potvrdzuje sa…",
   required: "Povinné",
   invalidEmail: "Zadajte platný e-mail",
+  fieldTooLong: "Najviac {max} znakov",
+  extraInfoTooLong: "Jeden z údajov pri doplnkoch je príliš dlhý. Skráťte ho na {max} znakov.",
 
   confirmationRef: "Potvrdenie {ref}",
   dates: "Dátumy",

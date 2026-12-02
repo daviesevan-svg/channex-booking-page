@@ -270,6 +270,8 @@ const NL: Dict = {
   confirming: "Bevestigen…",
   required: "Verplicht",
   invalidEmail: "Voer een geldig e-mailadres in",
+  fieldTooLong: "Maximaal {max} tekens",
+  extraInfoTooLong: "Een van de gegevens bij uw extra's is te lang. Kort het in tot {max} tekens.",
   confirmationRef: "Bevestiging {ref}",
   dates: "Data",
   demoMode: "Demomodus — er is geen echte boeking aangemaakt.",
