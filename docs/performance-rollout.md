@@ -16,7 +16,7 @@ This change reduces booking-history reads, guest JavaScript, Google ARI delivery
 
 3. Verify a Google manual sync reports success, then verify a small inventory update is delivered after the short queue delay. Check Worker logs for retained delivery failures, enqueue repair errors and image cleanup failures. Verify the admin booking page navigates correctly and a guest search loads normally.
 
-The minute cron only retries failed Google queue admissions (up to 25 properties). Per-property Durable Object alarms coalesce and retry normal delivery. The 15-minute cron advances image cleanup (up to 50 properties and 20 candidates per batch). The original six-hour cron still runs reconciliation and existing maintenance, plus checkout-intent retention; the faster schedules do not repeat those expensive jobs.
+The minute cron only retries failed Google queue admissions (up to 25 properties). Per-property Durable Object alarms coalesce and retry normal delivery. The 15-minute cron advances image cleanup (up to 50 properties and 20 candidates per batch). The six-hour cron runs maintenance one job at a time (15s apart), including checkout-intent retention. The full Google reconciliation is monthly (`0 5 1 * *`) and staggers property alarms by 30s. The faster schedules do not repeat those jobs.
 
 Do not remove the Durable Object migration tag or binding on a later deploy while work may be queued. An application rollback can leave the additive D1 tables/indexes in place. If rolling back image-reference write hooks independently, disable the new image cleanup cron first so deletion cannot run against untracked writes.
 

@@ -2,7 +2,7 @@
 
 Channel notifications persist changes to D1 and enqueue changed room/date or room/rate/date cells in the property's `GoogleAriQueue` Durable Object. The first alarm is one second after admission; additional notifications merge into that work without postponing the first alarm. Rates are read from committed inventory when delivery starts, including **all occupancy rows for each changed product/date**, and retain Google's `Overlay` / `ProductRate` semantics. Equal values on nonadjacent dates remain separate runs.
 
-An availability-only change reads availability cells and sends inventory counts. A product change reads that product's rates/restrictions and sends its prices and restriction state. Full catalog/global-setting requests dominate incremental work, and the existing six-hour reconciliation continues to queue the full configured horizon. Metadata larger than 60,000 characters becomes a full reconciliation request to bound per-property queue storage.
+An availability-only change reads availability cells and sends inventory counts. A product change reads that product's rates/restrictions and sends its prices and restriction state. Full catalog/global-setting requests dominate incremental work, and the monthly reconciliation queues the full configured horizon with alarms 30 seconds apart. Metadata larger than 60,000 characters becomes a full reconciliation request to bound per-property queue storage.
 
 The Durable Object serializes change-driven, manual, disable and reconciliation deliveries. Pending and inflight records live in durable storage. New writes arriving while Google is being contacted remain pending; success only acknowledges the snapshot being delivered. Failure, readiness rejection or a process restart preserves work and retries against current inventory, with exponential delays from five seconds up to one hour. New work wakes the actor promptly. A recovery alarm is stored before network delivery starts; objects without pending work have no periodic wakeup.
 
@@ -16,7 +16,7 @@ The webhook includes a `google_ari_repair` marker in every atomic inventory-writ
 
 ## Deployment
 
-Apply the repository's D1 migration creating `google_ari_repair` **before deploying the Worker**. Deploy the Worker export, `GOOGLE_ARI_QUEUE` binding and SQLite Durable Object migration together, and retain both the minute repair cron and the existing six-hour full reconciliation. The new code does not create the repair table during guest/webhook requests. No production migration or deployment was run as part of this change.
+Apply the repository's D1 migration creating `google_ari_repair` **before deploying the Worker**. Deploy the Worker export, `GOOGLE_ARI_QUEUE` binding and SQLite Durable Object migration together, and retain both the minute repair cron and the monthly full reconciliation (`0 5 1 * *`). The new code does not create the repair table during guest/webhook requests. No production migration or deployment was run as part of this change.
 
 Before wider rollout, use a test Google property to check an availability update, a stop-sell, an occupancy-price update, OFF/ON, and a forced transport failure. Observe Worker/DO logs, Google sync results, POST counts and D1 rows read. `SELECT COUNT(*) FROM google_ari_repair` shows admission backlog; normal operation should drain it quickly. Retained failures log their reason rather than disappearing.
 

@@ -15,6 +15,18 @@ interface Attempt { revision: number; results: AriPushResult[] }
 const STATE = "queue";
 const SOON_MS = 1_000;
 const RECOVERY_MS = 60_000;
+/** A reconciliation delay cannot park an alarm for days if the caller miscounts. */
+const MAX_ALARM_DELAY_MS = 24 * 60 * 60 * 1000;
+
+/** When this enqueue wants the actor to wake. Missing or tiny values stay on
+ *  the live-push default (about one second). */
+export function alarmDelayFromUrl(url: URL): number {
+  const raw = url.searchParams.get("alarmDelayMs");
+  if (raw == null || raw === "") return SOON_MS;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < SOON_MS) return SOON_MS;
+  return Math.min(Math.floor(n), MAX_ALARM_DELAY_MS);
+}
 // 5s·2^n backoff capped at 1h: eight attempts span roughly two hours.
 const MAX_ATTEMPTS = 8;
 
@@ -38,10 +50,12 @@ export class GoogleAriQueue extends DurableObject<Env> {
 
   async fetch(request: Request): Promise<Response> {
     if (request.method !== "POST") return new Response("POST required", { status: 405 });
+    const url = new URL(request.url);
     const work = await request.json() as GoogleAriWork;
     if (!work.pid || !Array.isArray(work.kinds) || work.kinds.some((k) => !ALL_SYNC_KINDS.includes(k))) {
       return new Response("Invalid work", { status: 400 });
     }
+    const delayMs = alarmDelayFromUrl(url);
     const revision = await this.ctx.storage.transaction(async (tx) => {
       const state = await tx.get<State>(STATE) ?? { revision: 0, attempts: 0 };
       // A repeat disable has nothing to add: the block is already queued or
@@ -56,8 +70,11 @@ export class GoogleAriQueue extends DurableObject<Env> {
       const revision = ++state.revision;
       state.pending = mergeGoogleAriWork(state.pending, { ...work, revision });
       await tx.put(STATE, state);
+      // A later reconciliation must not postpone work already due sooner, and a
+      // live push (delay ≈ 1s) pulls a parked monthly alarm forward.
+      const want = Date.now() + delayMs;
       const alarm = await tx.getAlarm();
-      if (alarm === null || alarm > Date.now() + SOON_MS) await tx.setAlarm(Date.now() + SOON_MS);
+      if (alarm === null || want < alarm) await tx.setAlarm(want);
       return revision;
     });
     if (revision === null) return Response.json({ queued: false, results: [{ kind: "ari", ok: false, detail: "Google ARI is explicitly disabled." }] });
@@ -108,7 +125,7 @@ export class GoogleAriQueue extends DurableObject<Env> {
       if (!ok && !work.transition && state.attempts + 1 >= MAX_ATTEMPTS && !state.pending) {
         // A gate that is not going to open (push disabled, no partner key,
         // property not yet matched by Google) looks exactly like a network
-        // failure here. After ~2h of backoff, stop: the six-hourly
+        // failure here. After ~2h of backoff, stop: the monthly
         // reconciliation re-pushes anyway, and a per-property hourly alarm
         // forever is what this cap prevents. Explicit ON/OFF transitions are
         // never dropped — a lost block would leave a hotel for sale on Google.
