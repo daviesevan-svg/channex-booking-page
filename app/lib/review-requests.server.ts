@@ -2,13 +2,14 @@
 // then remind up to twice (3 sends total), stopping as soon as the guest leaves
 // a review. Driven by the 6-hourly cron.
 import { getConfig, getDB } from "./config.server";
-import { getBooking, updateBooking, type BookingRecord } from "./bookings.server";
+import { backfillBookingColumns, updateBooking, type BookingRecord } from "./bookings.server";
 import { sendReviewRequestEmail } from "./email.server";
 import { getReviewByBooking } from "./reviews.server";
-import { getProperty } from "./properties.server";
+import { getProperty, type PropertyRef } from "./properties.server";
 import { getSettings } from "./overrides.server";
 import { reviewsOn } from "./reviews";
 import { addDaysISO, localTimeToUtcMs } from "./dates";
+import type { SiteSettings } from "./content";
 
 /** Days after checkout each attempt is due. Three asks, then silence. */
 const ATTEMPT_DAYS = [0, 3, 5];
@@ -38,54 +39,69 @@ export function dueAt(booking: BookingRecord, tz?: string): number {
   return Math.max(due, last + MIN_GAP_MS);
 }
 
+/** Rows the sweep should consider. One indexed read of the json, not a
+ *  json_extract scan plus a getBooking per row. Rows written before the
+ *  status/checkout columns existed are filled in bounded batches first. */
+export async function loadReviewCandidates(): Promise<{ pid: string; booking: BookingRecord }[]> {
+  const db = getDB();
+  if (!db) return [];
+  await backfillBookingColumns();
+  const res = await db
+    .prepare(
+      `SELECT pid, json FROM booking
+       WHERE lifecycle = 'active'
+         AND status = 'confirmed'
+         AND checkout <= date('now')
+         AND checkout >= date('now', '-21 day')`,
+    )
+    .all<{ pid: string; json: string }>();
+  return (res.results ?? []).map((row) => ({ pid: row.pid, booking: JSON.parse(row.json) as BookingRecord }));
+}
+
 /** Cron entry: sweep recent checkouts and send any due review requests.
  *  Only real (confirmed, active) bookings get asked; each failure is isolated. */
 export async function scheduledReviewRequests(): Promise<void> {
-  const db = getDB();
-  if (!db) return;
-  // Recent checkouts only — beyond 21 days every booking has either had its 3
-  // asks (the last is due 5 days after checkout) or is too stale to ask.
-  let rows: { pid: string; id: string }[];
+  if (!getDB()) return;
+  let candidates: { pid: string; booking: BookingRecord }[];
   try {
-    const res = await db
-      .prepare(
-        `SELECT pid, id FROM booking
-         WHERE lifecycle = 'active'
-           AND json_extract(json, '$.status') = 'confirmed'
-           AND json_extract(json, '$.checkout') <= date('now')
-           AND json_extract(json, '$.checkout') >= date('now', '-21 day')`,
-      )
-      .all<{ pid: string; id: string }>();
-    rows = res.results ?? [];
+    candidates = await loadReviewCandidates();
   } catch (e) {
     console.log(`[reviews] sweep query failed: ${e instanceof Error ? e.message : e}`);
     return;
   }
 
   const now = Date.now();
-  for (const row of rows) {
+  const settingsCache = new Map<string, SiteSettings>();
+  const propertyCache = new Map<string, PropertyRef | null>();
+  const origin = getConfig().appUrl.replace(/\/+$/, "");
+  for (const { pid, booking } of candidates) {
     try {
-      const booking = await getBooking(row.pid, row.id);
-      if (!booking) continue;
       const count = booking.reviewRequests?.count ?? 0;
       if (count >= ATTEMPT_DAYS.length) continue;
-      const settings = await getSettings(row.pid);
+      let settings = settingsCache.get(pid);
+      if (!settings) {
+        settings = await getSettings(pid);
+        settingsCache.set(pid, settings);
+      }
       if (!reviewsOn(settings)) continue; // the property switched reviews off
       if (now < dueAt(booking, settings.timezone)) continue;
-      if (await getReviewByBooking(row.pid, row.id)) continue; // already reviewed
+      if (await getReviewByBooking(pid, booking.id)) continue; // already reviewed
 
-      const property = await getProperty(row.pid);
+      let property = propertyCache.get(pid);
+      if (property === undefined) {
+        property = (await getProperty(pid)) ?? null;
+        propertyCache.set(pid, property);
+      }
       if (!property) continue;
-      const origin = getConfig().appUrl.replace(/\/+$/, "");
-      const reviewUrl = `${origin}/${property.slug || row.pid}/review/${booking.id}`;
-      const sent = await sendReviewRequestEmail(row.pid, booking, reviewUrl, count + 1);
+      const reviewUrl = `${origin}/${property.slug || pid}/review/${booking.id}`;
+      const sent = await sendReviewRequestEmail(pid, booking, reviewUrl, count + 1);
       if (sent) {
-        await updateBooking(row.pid, booking.id, {
+        await updateBooking(pid, booking.id, {
           reviewRequests: { count: count + 1, lastAt: new Date().toISOString() },
         });
       }
     } catch (e) {
-      console.log(`[reviews] request failed for ${row.pid}/${row.id}: ${e instanceof Error ? e.message : e}`);
+      console.log(`[reviews] request failed for ${pid}/${booking.id}: ${e instanceof Error ? e.message : e}`);
     }
   }
 }

@@ -5,7 +5,8 @@ import type { CancellationSnapshot } from "./policy.server";
 import type { AppliedPromo } from "./promotions";
 import type { ResolvedExtra } from "./extras";
 import { getConfigKV } from "./config.server";
-import { db, schemaOnce } from "./d1.server";
+import { db, d1Retry, schemaOnce } from "./d1.server";
+import { succeedOnce } from "./succeed-once.server";
 
 /** Per-(room, night) availability units a stay occupies — for decrement on
  *  booking and restore on cancel. */
@@ -190,6 +191,7 @@ const ensureBookingSchema = schemaOnce((d) => [
         pid TEXT NOT NULL, id TEXT NOT NULL, reference TEXT NOT NULL,
         email TEXT NOT NULL, created_at TEXT NOT NULL,
         lifecycle TEXT NOT NULL DEFAULT 'active', json TEXT NOT NULL,
+        status TEXT, checkout TEXT,
         PRIMARY KEY (pid, id)
       )`,
   ),
@@ -200,13 +202,65 @@ const ensureBookingSchema = schemaOnce((d) => [
   d.prepare(`CREATE INDEX IF NOT EXISTS booking_created_at ON booking(pid, created_at)`),
 ]);
 
+// status and checkout are real columns, copied from json on every write, so the
+// review sweep can use an index instead of json_extract over the whole table.
+// They are NOT in the schemaOnce batch: ALTER has no IF NOT EXISTS, and a throw
+// inside that batch would roll back the booking_ref unique index with it.
+// A fresh database already has the columns from CREATE TABLE above; an existing
+// one gets them here. "duplicate column" is the second isolate, not a failure.
+const ensureBookingColumns = succeedOnce(async () => {
+  await ensureBookingSchema();
+  for (const column of ["status", "checkout"]) {
+    try {
+      await db().prepare(`ALTER TABLE booking ADD COLUMN ${column} TEXT`).run();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/duplicate column/i.test(message)) throw error;
+    }
+  }
+  await db().prepare(`CREATE INDEX IF NOT EXISTS booking_review_due ON booking (lifecycle, status, checkout)`).run();
+  // Backfill looks up rows whose columns were never filled. Once they are, this
+  // index is empty and the lookup stops scanning the table.
+  await db()
+    .prepare(`CREATE INDEX IF NOT EXISTS booking_status_missing ON booking (pid, id) WHERE status IS NULL`)
+    .run();
+});
+
+export const BOOKING_BACKFILL_BATCH = 500;
+export const BOOKING_BACKFILL_MAX_BATCHES = 20;
+
+/** Copy status and checkout out of json for rows written before those columns
+ *  existed. Bounded so a cron tick cannot rewrite the whole table at once.
+ *  Returns how many rows were filled. */
+export async function backfillBookingColumns(maxBatches = BOOKING_BACKFILL_MAX_BATCHES): Promise<number> {
+  await ensureBookingColumns();
+  let updated = 0;
+  for (let batch = 0; batch < maxBatches; batch++) {
+    const result = await d1Retry(() =>
+      db()
+        .prepare(
+          `UPDATE booking SET
+             status = json_extract(json, '$.status'),
+             checkout = json_extract(json, '$.checkout')
+           WHERE rowid IN (SELECT rowid FROM booking WHERE status IS NULL LIMIT ?)`,
+        )
+        .bind(BOOKING_BACKFILL_BATCH)
+        .run(),
+    );
+    const count = result.meta?.changes ?? 0;
+    updated += count;
+    if (count < BOOKING_BACKFILL_BATCH) break;
+  }
+  return updated;
+}
+
 type Row = { json: string };
 const parseRows = (rows: Row[]): BookingRecord[] =>
   rows.map((r) => JSON.parse(r.json) as BookingRecord);
 
 /** The indexed columns extracted from a record (the full record is stored as JSON). */
-function rowValues(pid: string, r: BookingRecord): [string, string, string, string, string, string, string] {
-  return [pid, r.id, r.reference, norm(r.guest.email), r.createdAt, r.lifecycle ?? "active", JSON.stringify(r)];
+function rowValues(pid: string, r: BookingRecord): [string, string, string, string, string, string, string, string, string] {
+  return [pid, r.id, r.reference, norm(r.guest.email), r.createdAt, r.lifecycle ?? "active", r.status, r.checkout, JSON.stringify(r)];
 }
 
 // Crockford base32 (no I/L/O/U) — unambiguous when read aloud or typed.
@@ -238,8 +292,8 @@ async function migrateFromKv(pid: string): Promise<void> {
     const arr = JSON.parse(raw) as BookingRecord[];
     if (Array.isArray(arr) && arr.length) {
       const stmt = db().prepare(
-        `INSERT INTO booking (pid,id,reference,email,created_at,lifecycle,json)
-         VALUES (?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
+        `INSERT INTO booking (pid,id,reference,email,created_at,lifecycle,status,checkout,json)
+         VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
       );
       const binds = arr.map((r) => stmt.bind(...rowValues(pid, r)));
       for (let i = 0; i < binds.length; i += 100) await db().batch(binds.slice(i, i + 100));
@@ -253,6 +307,7 @@ async function migrateFromKv(pid: string): Promise<void> {
 /** Schema + legacy migration guard run before every op. */
 async function ready(pid: string): Promise<void> {
   await ensureBookingSchema();
+  await ensureBookingColumns();
   await migrateFromKv(pid);
 }
 
@@ -370,19 +425,25 @@ export async function claimBooking(
   pid: string,
   record: BookingRecord,
 ): Promise<{ won: true } | { won: false; existing: BookingRecord | undefined }> {
-  await ready(pid);
-  const res = await db()
-    .prepare(
-      `INSERT INTO booking (pid,id,reference,email,created_at,lifecycle,json)
-       VALUES (?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
-    )
-    .bind(...rowValues(pid, record))
-    .run();
-  if (res.meta.changes === 1) return { won: true };
-  const existing = await db()
-    .prepare(`SELECT json FROM booking WHERE pid=? AND reference=?`)
-    .bind(pid, record.reference)
-    .first<Row>();
+  await d1Retry(() => ready(pid));
+  // INSERT OR IGNORE. `won` is ONLY meta.changes === 1 on the attempt that
+  // returned. A retry after a commit-then-throw sees the conflict and loses,
+  // so a second caller (or this same call, retried) does not send a second
+  // email or push a second Channex booking. An overload that rejects the
+  // statement before commit is retried and can still win.
+  const res = await d1Retry(() =>
+    db()
+      .prepare(
+        `INSERT INTO booking (pid,id,reference,email,created_at,lifecycle,status,checkout,json)
+         VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
+      )
+      .bind(...rowValues(pid, record))
+      .run(),
+  );
+  if (res.meta?.changes === 1) return { won: true };
+  const existing = await d1Retry(() =>
+    db().prepare(`SELECT json FROM booking WHERE pid=? AND reference=?`).bind(pid, record.reference).first<Row>(),
+  );
   return { won: false, existing: existing ? (JSON.parse(existing.json) as BookingRecord) : undefined };
 }
 
@@ -392,17 +453,32 @@ export async function updateBooking(
   id: string,
   patch: Partial<BookingRecord>,
 ): Promise<BookingRecord | undefined> {
-  await ready(pid);
-  const current = await getBooking(pid, id);
-  if (!current) return undefined;
-  const next = { ...current, ...patch };
-  await db()
-    .prepare(
-      `UPDATE booking SET reference=?, email=?, created_at=?, lifecycle=?, json=? WHERE pid=? AND id=?`,
-    )
-    .bind(next.reference, norm(next.guest.email), next.createdAt, next.lifecycle ?? "active", JSON.stringify(next), pid, id)
-    .run();
-  return next;
+  await d1Retry(() => ready(pid));
+  // The whole read-modify-write is retried. Patches are absolute values, so
+  // applying one twice (the first UPDATE committed, then the response was
+  // lost) writes the same row again. It does not increment anything.
+  return d1Retry(async () => {
+    const current = await getBooking(pid, id);
+    if (!current) return undefined;
+    const next = { ...current, ...patch };
+    await db()
+      .prepare(
+        `UPDATE booking SET reference=?, email=?, created_at=?, lifecycle=?, status=?, checkout=?, json=? WHERE pid=? AND id=?`,
+      )
+      .bind(
+        next.reference,
+        norm(next.guest.email),
+        next.createdAt,
+        next.lifecycle ?? "active",
+        next.status,
+        next.checkout,
+        JSON.stringify(next),
+        pid,
+        id,
+      )
+      .run();
+    return next;
+  });
 }
 
 /**
@@ -428,10 +504,19 @@ export async function cancelBookingIfActive(
   const next: BookingRecord = { ...current, ...patch, lifecycle: "cancelled" };
   const r = await db()
     .prepare(
-      `UPDATE booking SET reference=?, email=?, created_at=?, lifecycle='cancelled', json=?
+      `UPDATE booking SET reference=?, email=?, created_at=?, lifecycle='cancelled', status=?, checkout=?, json=?
        WHERE pid=? AND id=? AND lifecycle='active'`,
     )
-    .bind(next.reference, norm(next.guest.email), next.createdAt, JSON.stringify(next), pid, id)
+    .bind(
+      next.reference,
+      norm(next.guest.email),
+      next.createdAt,
+      next.status,
+      next.checkout,
+      JSON.stringify(next),
+      pid,
+      id,
+    )
     .run();
   return r.meta.changes === 1 ? next : undefined;
 }

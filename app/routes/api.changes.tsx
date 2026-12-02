@@ -76,7 +76,9 @@ export async function action({ request }: Route.ActionArgs) {
     // A transient D1 failure is not a rejected payload. 422 says "unprocessable
     // entity" — permanent, don't bother re-sending — which is how a single
     // recycled D1 instance became a lost stop-sell. 503 says what is true: our
-    // storage was unavailable, the message is fine, try again.
+    // storage was unavailable, the message is fine, try again. Overload
+    // ("too many resources consumed within a 10 second window") is transient:
+    // D1 rejected the statement before it ran.
     const transient = isTransientD1Error(e);
     return Response.json(
       { success: false, error: e instanceof Error ? e.message : "Failed to apply changes" },

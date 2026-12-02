@@ -1,5 +1,6 @@
 // Admin write paths: inventory-grid saves, bulk updates, booking-driven
 // availability adjustments, and retention (the cron prune).
+import { deleteInBatches, rangedDeleteSql } from "../d1-prune";
 import { db } from "../d1.server";
 import type { AriActor } from "./log.server";
 import { getInventoryOn } from "./read.server";
@@ -30,18 +31,16 @@ export async function pruneAri(
   const D = db();
   const today = new Date().toISOString().slice(0, 10);
   const horizon = new Date(Date.now() + futureDays * 86_400_000).toISOString().slice(0, 10);
-  // Table names are fixed literals (never user input), so interpolation is safe.
   const tables = ["availability", "rate", "restriction"] as const;
   const out = { availability: 0, rate: 0, restriction: 0, log: 0 };
+  // Two ranges, not `date < ? OR date > ?`: OR won't walk a date index, and one
+  // statement used to delete every expired row in the database at once.
   for (const t of tables) {
-    const res = await D.prepare(`DELETE FROM ${t} WHERE date < ? OR date > ?`)
-      .bind(today, horizon)
-      .run();
-    out[t] = res.meta?.changes ?? 0;
+    out[t] += await deleteInBatches(D, rangedDeleteSql(t, "date", "<"), [today, today]);
+    out[t] += await deleteInBatches(D, rangedDeleteSql(t, "date", ">"), [horizon, horizon]);
   }
   const logCutoff = Date.now() - logDays * 86_400_000;
-  const logRes = await D.prepare(`DELETE FROM ari_log WHERE ts < ?`).bind(logCutoff).run();
-  out.log = logRes.meta?.changes ?? 0;
+  out.log = await deleteInBatches(D, rangedDeleteSql("ari_log", "ts", "<"), [logCutoff, logCutoff]);
   return out;
 }
 

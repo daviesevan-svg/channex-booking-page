@@ -15,6 +15,7 @@
 import { isbot } from "isbot";
 
 import { getConfig } from "./config.server";
+import { deleteInBatches, rangedDeleteSql } from "./d1-prune";
 import { db, fireAndForget, schemaOnce } from "./d1.server";
 import { hmacSha256Hex } from "./hmac.server";
 
@@ -49,6 +50,8 @@ const ensureSchema = schemaOnce((d) => [
   ),
   d.prepare(`CREATE INDEX IF NOT EXISTS funnel_event_prop_ts ON funnel_event (property_id, ts)`),
   d.prepare(`CREATE INDEX IF NOT EXISTS funnel_event_prop_visit ON funnel_event (property_id, visit_key)`),
+  // pruneFunnelEvents filters on ts alone. (property_id, ts) can't serve that.
+  d.prepare(`CREATE INDEX IF NOT EXISTS funnel_event_ts ON funnel_event (ts)`),
 ]);
 
 /** Per-request context for a loggable guest hit, or null when the request must
@@ -158,9 +161,10 @@ export function queueFunnelEvent(ev: FunnelEvent): void {
 /** Cron housekeeping: 3-month retention, per the memory budget for this table
  *  (docs/internal-analytics.md §6). The 2-day slack keeps a full 90-day
  *  dashboard window honest right up to the moment rows age out. */
-export async function pruneFunnelEvents(maxAgeDays = 92): Promise<void> {
+export async function pruneFunnelEvents(maxAgeDays = 92): Promise<number> {
   await ensureSchema();
-  await db().prepare(`DELETE FROM funnel_event WHERE ts < ?`).bind(Date.now() - maxAgeDays * 86_400_000).run();
+  const cutoff = Date.now() - maxAgeDays * 86_400_000;
+  return deleteInBatches(db(), rangedDeleteSql("funnel_event", "ts", "<"), [cutoff, cutoff]);
 }
 
 // ---------------------------------------------------------------------------

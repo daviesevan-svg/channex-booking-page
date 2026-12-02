@@ -10,6 +10,7 @@
 // forget capture that never breaks a guest page, GROUP-BY aggregations for the
 // dashboard, and a cron prune. No PII — country is coarse ISO alpha-2 from
 // Cloudflare, no IP stored.
+import { deleteInBatches, rangedDeleteSql } from "./d1-prune";
 import { db, fireAndForget, schemaOnce } from "./d1.server";
 
 /** Idempotently create the collection_event table. */
@@ -33,6 +34,7 @@ const ensureSchema = schemaOnce((d) => [
       )`,
   ),
   d.prepare(`CREATE INDEX IF NOT EXISTS collection_event_slug_ts ON collection_event (collection_slug, ts)`),
+  d.prepare(`CREATE INDEX IF NOT EXISTS collection_event_ts ON collection_event (ts)`),
 ]);
 
 export type CollectionEventType = "view" | "click";
@@ -99,12 +101,10 @@ export function queueCollectionEvent(ev: CollectionEvent): void {
 
 /** Cron housekeeping: drop events older than the longest dashboard window (plus
  *  slack) so the table stays bounded. */
-export async function pruneCollectionEvents(maxAgeDays = 400): Promise<void> {
+export async function pruneCollectionEvents(maxAgeDays = 400): Promise<number> {
   await ensureSchema();
-  await db()
-    .prepare(`DELETE FROM collection_event WHERE ts < ?`)
-    .bind(Date.now() - maxAgeDays * 86_400_000)
-    .run();
+  const cutoff = Date.now() - maxAgeDays * 86_400_000;
+  return deleteInBatches(db(), rangedDeleteSql("collection_event", "ts", "<"), [cutoff, cutoff]);
 }
 
 // ---------------------------------------------------------------------------
