@@ -349,6 +349,8 @@ const TH: Dict = {
   confirming: "กำลังยืนยัน…",
   required: "จำเป็น",
   invalidEmail: "กรุณากรอกอีเมลให้ถูกต้อง",
+  fieldTooLong: "ได้ไม่เกิน {max} ตัวอักษร",
+  extraInfoTooLong: "รายละเอียดของบริการเสริมรายการหนึ่งยาวเกินไป กรุณาย่อให้ไม่เกิน {max} ตัวอักษร",
 
   confirmationRef: "รหัสยืนยัน {ref}",
   dates: "วันที่",

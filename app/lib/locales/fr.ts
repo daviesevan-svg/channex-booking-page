@@ -270,6 +270,8 @@ const FR: Dict = {
   confirming: "Confirmation…",
   required: "Requis",
   invalidEmail: "Saisissez un e-mail valide",
+  fieldTooLong: "{max} caractères maximum",
+  extraInfoTooLong: "Un détail de vos extras est trop long. Raccourcissez-le à {max} caractères.",
   confirmationRef: "Confirmation {ref}",
   dates: "Dates",
   demoMode: "Mode démo — aucune réservation réelle n'a été créée.",

@@ -363,6 +363,8 @@ const MK: Dict = {
   confirming: "Се потврдува…",
   required: "Задолжително",
   invalidEmail: "Внесете важечка е-пошта",
+  fieldTooLong: "Најмногу {max} знаци",
+  extraInfoTooLong: "Еден од деталите кај дополнителните услуги е предолг. Скратете го на {max} знаци.",
   confirmationRef: "Потврда {ref}",
   dates: "Датуми",
   demoMode: "Демо режим — не е создадена вистинска резервација.",

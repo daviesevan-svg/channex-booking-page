@@ -347,6 +347,8 @@ const EN: Dict = {
   confirming: "Confirming…",
   required: "Required",
   invalidEmail: "Enter a valid email",
+  fieldTooLong: "Must be at most {max} characters",
+  extraInfoTooLong: "One of the details on your extras is too long. Please shorten it to {max} characters.",
 
   confirmationRef: "Confirmation {ref}",
   dates: "Dates",

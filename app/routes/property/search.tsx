@@ -24,6 +24,7 @@ import { SectionList } from "~/components/section-list";
 import { earliestCheckinDate, firstAvailableStay, todayISODate } from "~/lib/dates";
 import { useDateRange } from "~/lib/use-date-range";
 import { useBase } from "~/lib/base";
+import { GUEST_LIMITS } from "~/lib/guest-limits";
 import { resolveRequestPropertyOrNull } from "~/lib/property-scope.server";
 import { loadPartnerPicker, loadPicker } from "~/lib/picker.server";
 import { getPartner, partnerIdForAdminHost, partnerIdForGuestHost } from "~/lib/partners.server";
@@ -449,6 +450,7 @@ export default function Search({ loaderData, params }: Route.ComponentProps) {
             onChange={(e) => setPromoCode(e.target.value)}
             placeholder={promoPlaceholder}
             aria-label={promoText}
+            maxLength={GUEST_LIMITS.promoCode}
             className="mt-2 block w-[240px] max-w-full rounded-control border border-line bg-surface px-3.5 py-2.5 text-body uppercase text-ink outline-none focus:border-accent"
           />
         )}

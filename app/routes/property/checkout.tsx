@@ -4,7 +4,8 @@ import { useState } from "react";
 import { Form, Link, redirect, redirectDocument, useNavigation, useSearchParams } from "react-router";
 import { jsonLdHtml } from "~/lib/jsonld";
 import { arrivalTimes } from "~/lib/arrival-times";
-import { z } from "zod";
+import { checkoutGuestSchema, extrasInfoTooLong } from "~/lib/guest-fields";
+import { GUEST_LIMITS } from "~/lib/guest-limits";
 
 import type { Route } from "./+types/checkout";
 import { Trans } from "~/components/trans";
@@ -326,14 +327,9 @@ export async function loader({ params, request }: Route.LoaderArgs) {
 // Messages are translation KEYS, not English. Zod runs in the action, which has
 // no translator — and these reach the guest as field errors, so an English
 // "Required" under a German label is a visible bug. Resolved at render below.
-const GuestSchema = z.object({
-  firstName: z.string().min(1, "fieldRequired"),
-  lastName: z.string().min(1, "fieldRequired"),
-  email: z.string().email("invalidEmail"),
-  phone: z.string().min(3, "fieldRequired"),
-  arrival: z.string().optional(),
-  requests: z.string().optional(),
-});
+// The object itself lives in guest-fields.ts so POST /v1/bookings caps the same
+// strings at the same lengths.
+const GuestSchema = checkoutGuestSchema;
 
 export async function action({ params, request }: Route.ActionArgs) {
   // Same preamble as the loader — one shared implementation, so the action
@@ -359,6 +355,9 @@ export async function action({ params, request }: Route.ActionArgs) {
 
   // "Apply" — preview the discount without booking, so typed guest details stay.
   if (intent === "applyPromo") {
+    if (promoCode.length > GUEST_LIMITS.promoCode) {
+      return { promoError: "fieldTooLong" as const, promoCode };
+    }
     if (!normalizeCode(promoCode)) return { appliedPromo: null };
     const applied = await resolveAppliedPromo(stay.channelId, promoCode, totals.total);
     return applied ? { appliedPromo: applied } : { promoError: true, promoCode: normalizeCode(promoCode) };
@@ -367,7 +366,11 @@ export async function action({ params, request }: Route.ActionArgs) {
   // Gift-voucher preview — validate the code and return the spendable balance;
   // the UI shows how much of the due-now it covers. Re-validated at book time.
   if (intent === "applyVoucher") {
-    const raw = String(form.get("voucherCode") || "").trim();
+    const posted = String(form.get("voucherCode") || "");
+    if (posted.length > GUEST_LIMITS.voucherCode) {
+      return { voucherError: "tooLong" as const, voucherCode: posted.trim() };
+    }
+    const raw = posted.trim();
     if (!raw) return { appliedVoucher: null };
     const looked = await lookupVoucherGuarded(stay.channelId, raw, request).catch(() => null);
     const gv = looked === "limited" ? null : looked;
@@ -380,6 +383,11 @@ export async function action({ params, request }: Route.ActionArgs) {
   const parsed = GuestSchema.safeParse(Object.fromEntries(form));
   if (!parsed.success) {
     return { errors: parsed.error.flatten().fieldErrors };
+  }
+  // Extra-info answers ride in the URL, not this form. Reject rather than store
+  // (and later silently cut) a tampered value.
+  if (extrasInfoTooLong(parseExtrasState(url.searchParams))) {
+    return { extraInfoError: true as const };
   }
 
   // Re-resolve the promo server-side; a code entered but no longer valid must
@@ -860,6 +868,7 @@ function Field({
   error,
   autoComplete,
   inputMode,
+  maxLength,
 }: {
   name: string;
   label: string;
@@ -870,6 +879,8 @@ function Field({
    *  details can be filled in one tap instead of typed on a phone keyboard. */
   autoComplete?: string;
   inputMode?: "text" | "tel" | "email" | "numeric";
+  /** Matches the server schema so the browser stops the field where Zod will. */
+  maxLength?: number;
 }) {
   const s = useSlots();
   return (
@@ -881,6 +892,7 @@ function Field({
         placeholder={placeholder}
         autoComplete={autoComplete}
         inputMode={inputMode}
+        maxLength={maxLength}
         className={cx("mt-[7px] block w-full", s.field, "px-3.5 py-[13px] text-body-lg text-ink outline-none focus:border-accent")}
       />
       {error?.[0] && (
@@ -1112,6 +1124,12 @@ export default function Checkout({ loaderData, actionData, params }: Route.Compo
         </div>
       )}
 
+      {actionData && "extraInfoError" in actionData && actionData.extraInfoError && (
+        <div className="mb-6 rounded-card border border-danger-line bg-danger-soft px-4 py-3 text-body text-danger">
+          {tr.t("extraInfoTooLong", { max: GUEST_LIMITS.extraInfo })}
+        </div>
+      )}
+
       {actionData?.rateLimited && (
         <div className="mb-6 rounded-card border border-notice-line bg-notice-soft px-4 py-3 text-body text-notice">
           {tr.t("bookingThrottled")}
@@ -1143,16 +1161,16 @@ export default function Checkout({ loaderData, actionData, params }: Route.Compo
           <section className={cx(s.panel, "p-[26px]")}>
             <h3 className="mb-[18px] font-serif text-title-md font-semibold">{text.guestSection}</h3>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <Field name="firstName" label={tr.t("firstName")} autoComplete="given-name" error={errors?.firstName?.map((k) => tr.t(k))} />
-              <Field name="lastName" label={tr.t("lastName")} autoComplete="family-name" error={errors?.lastName?.map((k) => tr.t(k))} />
-              <Field name="email" label={tr.t("email")} type="email" autoComplete="email" inputMode="email" error={errors?.email?.map((k) => tr.t(k))} />
+              <Field name="firstName" label={tr.t("firstName")} autoComplete="given-name" maxLength={GUEST_LIMITS.firstName} error={errors?.firstName?.map((k) => tr.t(k, { max: GUEST_LIMITS.firstName }))} />
+              <Field name="lastName" label={tr.t("lastName")} autoComplete="family-name" maxLength={GUEST_LIMITS.lastName} error={errors?.lastName?.map((k) => tr.t(k, { max: GUEST_LIMITS.lastName }))} />
+              <Field name="email" label={tr.t("email")} type="email" autoComplete="email" inputMode="email" maxLength={GUEST_LIMITS.email} error={errors?.email?.map((k) => tr.t(k, { max: GUEST_LIMITS.email }))} />
               {/* No sample names or addresses: an English "Jamie Doyle" read as
                   untranslated text on every other language's page. The phone
                   hint is translated — international guests need the prefix.
                   type=tel, not text: it's what brings up the phone keypad. The
                   value stays a free-text string — numbers are typed with spaces,
                   dashes and country prefixes and the server parses it as text. */}
-              <Field name="phone" label={tr.t("phone")} type="tel" autoComplete="tel" inputMode="tel" placeholder={tr.t("phonePlaceholder")} error={errors?.phone?.map((k) => tr.t(k))} />
+              <Field name="phone" label={tr.t("phone")} type="tel" autoComplete="tel" inputMode="tel" placeholder={tr.t("phonePlaceholder")} maxLength={GUEST_LIMITS.phone} error={errors?.phone?.map((k) => tr.t(k, { max: GUEST_LIMITS.phone }))} />
             </div>
           </section>
 
@@ -1173,6 +1191,11 @@ export default function Checkout({ loaderData, actionData, params }: Route.Compo
                     </option>
                   ))}
                 </select>
+                {errors?.arrival?.[0] && (
+                  <span className="mt-1 block text-label font-normal text-danger">
+                    {tr.t(errors.arrival[0], { max: GUEST_LIMITS.arrival })}
+                  </span>
+                )}
               </label>
             </div>
             <label className="block text-caption font-semibold text-secondary">
@@ -1180,9 +1203,15 @@ export default function Checkout({ loaderData, actionData, params }: Route.Compo
               <textarea
                 name="requests"
                 rows={3}
+                maxLength={GUEST_LIMITS.requests}
                 placeholder={text.requestsPlaceholder}
                 className={cx("mt-[7px] block w-full resize-y", s.field, "px-3.5 py-[13px] text-body-lg text-ink outline-none focus:border-accent")}
               />
+              {errors?.requests?.[0] && (
+                <span className="mt-1 block text-label font-normal text-danger">
+                  {tr.t(errors.requests[0], { max: GUEST_LIMITS.requests })}
+                </span>
+              )}
             </label>
           </section>
 
@@ -1346,6 +1375,7 @@ export default function Checkout({ loaderData, actionData, params }: Route.Compo
                   defaultValue={promoCodeValue}
                   placeholder="SUMMER10"
                   autoComplete="off"
+                  maxLength={GUEST_LIMITS.promoCode}
                   className={cx("min-w-0 flex-1", s.field, "px-3 py-2.5 text-body uppercase text-ink outline-none focus:border-accent")}
                 />
                 <button
@@ -1359,7 +1389,13 @@ export default function Checkout({ loaderData, actionData, params }: Route.Compo
                   {tr.t("applyCode")}
                 </button>
               </div>
-              {promoError && <p className="mt-1.5 text-label text-danger">{tr.t("promoInvalid")}</p>}
+              {errors?.promoCode?.[0] ? (
+                <p className="mt-1.5 text-label text-danger">{tr.t(errors.promoCode[0], { max: GUEST_LIMITS.promoCode })}</p>
+              ) : promoError ? (
+                <p className="mt-1.5 text-label text-danger">
+                  {promoError === "fieldTooLong" ? tr.t("fieldTooLong", { max: GUEST_LIMITS.promoCode }) : tr.t("promoInvalid")}
+                </p>
+              ) : null}
               {appliedPromo && discount > 0 && (
                 <p className="mt-1.5 text-label text-success">{tr.t("promoApplied")}</p>
               )}
@@ -1383,6 +1419,7 @@ export default function Checkout({ loaderData, actionData, params }: Route.Compo
                   defaultValue={voucherCodeValue}
                   placeholder="RP-XXXX-XXXX"
                   autoComplete="off"
+                  maxLength={GUEST_LIMITS.voucherCode}
                   className={cx("min-w-0 flex-1", s.field, "px-3 py-2.5 text-body uppercase text-ink outline-none focus:border-accent")}
                 />
                 <button
@@ -1396,7 +1433,13 @@ export default function Checkout({ loaderData, actionData, params }: Route.Compo
                   {tr.t("applyCode")}
                 </button>
               </div>
-              {voucherError === true && <p className="mt-1.5 text-label text-danger">{tr.t("voucherInvalid")}</p>}
+              {errors?.voucherCode?.[0] ? (
+                <p className="mt-1.5 text-label text-danger">{tr.t(errors.voucherCode[0], { max: GUEST_LIMITS.voucherCode })}</p>
+              ) : voucherError === "tooLong" ? (
+                <p className="mt-1.5 text-label text-danger">{tr.t("fieldTooLong", { max: GUEST_LIMITS.voucherCode })}</p>
+              ) : voucherError === true ? (
+                <p className="mt-1.5 text-label text-danger">{tr.t("voucherInvalid")}</p>
+              ) : null}
               {voucherError === "payAtHotel" && (
                 <p className="mt-1.5 text-label text-notice">{tr.t("voucherPayAtHotel")}</p>
               )}

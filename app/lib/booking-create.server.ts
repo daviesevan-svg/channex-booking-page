@@ -14,6 +14,7 @@ import type { ResolvedExtra } from "./extras";
 import { resolveBookingCancellation } from "./policy.server";
 import { getRates, rateChannexId } from "./catalog.server";
 import { getProperty } from "./properties.server";
+import { CHANNEX_NOTE_MAX } from "./guest-limits";
 
 /** Channex validates arrival_hour as strict HH:MM, but our arrival field is
  *  free text ("10 am ", "ca. 16 Uhr"). Extract a time when one is recognisable
@@ -35,9 +36,11 @@ export function normalizeArrivalHour(raw: string | undefined): string | undefine
  *  Newlines are collapsed so guest input can never pose as one of our
  *  machine-generated lines (each system line owns its own line of `notes`),
  *  and the length is capped so free text can't grow the payload past what the
- *  channel manager accepts — the push happens after the guest has paid. */
+ *  channel manager accepts — the push happens after the guest has paid.
+ *  The booking itself may store a longer special request (see GUEST_LIMITS);
+ *  only this note line is cut. */
 export function guestNoteLine(label: string, raw: string | undefined): string[] {
-  const text = raw?.replace(/\s+/g, " ").trim().slice(0, 500);
+  const text = raw?.replace(/\s+/g, " ").trim().slice(0, CHANNEX_NOTE_MAX);
   return text ? [`${label}: ${text}`] : [];
 }
 

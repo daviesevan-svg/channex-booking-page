@@ -35,6 +35,7 @@ import { TrackCart } from "~/components/tracking-events";
 import { useSlots } from "~/components/site-style";
 import { cx } from "~/lib/site-style";
 import { navCriticalPath, navStage } from "~/lib/nav-tags";
+import { GUEST_LIMITS } from "~/lib/guest-limits";
 
 export async function loader({ params, request }: Route.LoaderArgs) {
   const { pid, base, url, checkin, checkout, occ, currency, nights, settings } =
@@ -497,7 +498,8 @@ function ConfigureModal({
 
   const optionOk = configurable ? !!optionId : true;
   const fieldsOk = (extra.fields ?? []).every((f) => !f.required || (info[f.id] ?? "").trim());
-  const canAdd = optionOk && fieldsOk;
+  const infoTooLong = (extra.fields ?? []).some((f) => (info[f.id] ?? "").length > GUEST_LIMITS.extraInfo);
+  const canAdd = optionOk && fieldsOk && !infoTooLong;
   const already = !!current;
 
   return (
@@ -582,10 +584,16 @@ function ConfigureModal({
                     {f.required ? " *" : ""}
                     <input
                       value={info[f.id] ?? ""}
+                      maxLength={GUEST_LIMITS.extraInfo}
                       onChange={(e) => setInfo((prev) => ({ ...prev, [f.id]: e.target.value }))}
                       placeholder={f.placeholder}
                       className={cx("mt-1.5 block w-full", s.field, "px-3.5 py-[11px] text-body-lg text-ink outline-none focus:border-accent")}
                     />
+                    {(info[f.id]?.length ?? 0) > GUEST_LIMITS.extraInfo && (
+                      <span className="mt-1 block text-label font-normal text-danger">
+                        {tr.t("fieldTooLong", { max: GUEST_LIMITS.extraInfo })}
+                      </span>
+                    )}
                   </label>
                 ))}
               </div>

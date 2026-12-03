@@ -364,6 +364,8 @@ const TR: Dict = {
   confirming: "Onaylanıyor…",
   required: "Zorunlu",
   invalidEmail: "Geçerli bir e-posta girin",
+  fieldTooLong: "En fazla {max} karakter",
+  extraInfoTooLong: "Ekstralarınızdaki bir bilgi çok uzun. Lütfen {max} karaktere kısaltın.",
   confirmationRef: "Onay numarası {ref}",
   dates: "Tarihler",
   demoMode: "Demo modu — gerçek bir rezervasyon oluşturulmadı.",

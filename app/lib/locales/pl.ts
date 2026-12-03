@@ -366,6 +366,8 @@ const PL: Dict = {
   confirming: "Potwierdzanie…",
   required: "Wymagane",
   invalidEmail: "Podaj prawidłowy e-mail",
+  fieldTooLong: "Maksymalnie {max} znaków",
+  extraInfoTooLong: "Jedna z informacji przy dodatkach jest za długa. Skróć ją do {max} znaków.",
 
   confirmationRef: "Potwierdzenie {ref}",
   dates: "Daty",
