@@ -217,6 +217,8 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     heading: collection.heading || "", // blank → localized default in the component
     intro: collection.intro || "",
     phone: collection.phone || "",
+    logoImage: collection.logoImage || "",
+    logoHideName: !!collection.logoHideName,
     theme: collection.theme ?? DEFAULT_THEME,
     customColor: collection.customColor,
     customBg: collection.customBg,
@@ -299,6 +301,8 @@ export default function CollectionPage({ loaderData }: Route.ComponentProps) {
     heading,
     intro,
     phone,
+    logoImage,
+    logoHideName,
     theme,
     customColor,
     customBg,
@@ -430,8 +434,16 @@ export default function CollectionPage({ loaderData }: Route.ComponentProps) {
       >
         <div className="mx-auto flex max-w-[1420px] items-center justify-between gap-4 px-[clamp(16px,4vw,32px)] py-4">
           <div className="flex items-center gap-3">
-            <Diamond size={13} />
-            <span className="font-serif text-title-md font-semibold tracking-[-0.01em]">{name}</span>
+            {/* The logo replaces the diamond mark; the name stays beside it
+                unless the logo already reads as a wordmark. */}
+            {logoImage ? (
+              <img src={logoImage} alt={name} className="ui-logo h-10 w-auto max-w-[220px] object-contain" />
+            ) : (
+              <Diamond size={13} />
+            )}
+            {!(logoImage && logoHideName) && (
+              <span className="font-serif text-title-md font-semibold tracking-[-0.01em]">{name}</span>
+            )}
           </div>
           <div className="flex items-center gap-6 text-body" style={{ color: "var(--color-muted)" }}>
             <span className="cursor-pointer hover:text-accent">{tr.t("manageBooking")}</span>

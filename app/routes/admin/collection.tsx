@@ -2,7 +2,8 @@ import { Form, Link, redirect, useNavigation } from "react-router";
 
 import type { Route } from "./+types/collection";
 import { adminMeta } from "~/lib/admin-meta";
-import { FIELD_INPUT } from "~/components/admin-form";
+import { FIELD_INPUT, FilePicker } from "~/components/admin-form";
+import { resolveImageField, uploadCollectionLogo } from "~/lib/images.server";
 import { requireAdmin } from "~/lib/auth.server";
 import { requirePageAllowed } from "~/lib/page-access.server";
 import {
@@ -186,6 +187,15 @@ export async function action({ params, request }: Route.ActionArgs) {
     return { okKey: "coRequestResolved" as const };
   }
 
+  const current = (await getVisibleCollections(request)).find((c) => c.slug === params.slug);
+  const logo = await resolveImageField(form, {
+    fileKey: "logoUpload",
+    removeKey: "removeLogo",
+    previous: current?.logoImage,
+    upload: uploadCollectionLogo,
+  });
+  if (!logo.ok) return { error: logo.error };
+
   const themeRaw = String(form.get("theme") || "").trim();
   const res = await updateCollection(params.slug, {
     name: String(form.get("name") || ""),
@@ -194,6 +204,8 @@ export async function action({ params, request }: Route.ActionArgs) {
     heading: String(form.get("heading") || ""),
     intro: String(form.get("intro") || ""),
     phone: String(form.get("phone") || ""),
+    logoImage: logo.url ?? "",
+    logoHideName: form.get("logoHideName") === "1",
     membershipMode: modeOf(form.get("membershipMode")),
     // The checkbox list only offers the operator's OWN properties, so a plain
     // save would mark every external member as having left. Carry them through.
@@ -278,7 +290,7 @@ export default function AdminCollection({ loaderData, actionData }: Route.Compon
         </div>
       </div>
 
-      <Form method="post" className="flex flex-col gap-6">
+      <Form method="post" encType="multipart/form-data" className="flex flex-col gap-6">
         <input type="hidden" name="intent" value="save" />
 
         {/* Identity */}
@@ -330,6 +342,31 @@ export default function AdminCollection({ loaderData, actionData }: Route.Compon
               className={`${FIELD_INPUT} resize-y`}
             />
           </label>
+
+          {/* Logo — replaces the diamond mark in the public page's header. */}
+          <div className="mt-4">
+            <div className="mb-1.5 text-[13px] font-semibold text-secondary">{t("coLogoLabel")}</div>
+            {c.logoImage ? (
+              <div className="mb-2 flex items-center gap-3">
+                <div className="flex h-16 w-44 flex-none items-center justify-center rounded-[10px] border border-line-alt bg-chip px-3">
+                  <img src={c.logoImage} alt={c.name} className="max-h-12 max-w-full object-contain" />
+                </div>
+                <label className="flex items-center gap-2 text-[13px] text-secondary">
+                  <input type="checkbox" name="removeLogo" value="1" /> {t("propRemove")}
+                </label>
+              </div>
+            ) : (
+              <p className="mb-2 text-[12px] text-muted">{t("coLogoEmpty")}</p>
+            )}
+            <FilePicker name="logoUpload" accept="image/*" />
+            <p className="mt-1 text-[11px] text-faint">{t("propLogoHint")}</p>
+            {c.logoImage && (
+              <label className="mt-2.5 flex items-center gap-2 text-[13px] text-secondary">
+                <input type="checkbox" name="logoHideName" value="1" defaultChecked={c.logoHideName ?? false} />
+                {t("coLogoHideName")}
+              </label>
+            )}
+          </div>
         </section>
 
         {/* Properties */}

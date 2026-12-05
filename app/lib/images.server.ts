@@ -181,6 +181,15 @@ export function uploadPartnerFavicon(partnerId: string, file: File): Promise<str
   return uploadImage(`partners/${partnerId}/favicon`, file);
 }
 
+/** Collection header logo. Not under a property root on purpose: a collection
+ *  outlives any one member, and the property image GC must never treat it as a
+ *  property's file to delete. Keyed by a random id, not the slug, because the
+ *  slug can be renamed. A replaced logo is left in the bucket (like partner
+ *  assets): small, rare, and never wrongly deleted. */
+export function uploadCollectionLogo(file: File): Promise<string> {
+  return uploadImage(`collections/logo`, file);
+}
+
 export function uploadPropertyLogo(propertyId: string, file: File): Promise<string> {
   return uploadImage(`logo/${propertyId}`, file);
 }
