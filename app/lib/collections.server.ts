@@ -67,6 +67,11 @@ export interface Collection {
   intro?: string;
   /** Contact phone shown in the header. */
   phone?: string;
+  /** Header logo (/images/collections/… url). Replaces the diamond mark. */
+  logoImage?: string;
+  /** Hide the text name beside the logo — for logos that already read as a
+   *  wordmark. Meaningless without a logo. */
+  logoHideName?: boolean;
   /** Shared theme for the landing (mirrors SiteSettings theming). */
   theme?: SiteSettings["theme"];
   customColor?: string;
@@ -325,6 +330,8 @@ export async function updateCollection(
   if (patch.heading !== undefined) c.heading = patch.heading.trim() || undefined;
   if (patch.intro !== undefined) c.intro = patch.intro.trim() || undefined;
   if (patch.phone !== undefined) c.phone = patch.phone.trim() || undefined;
+  if (patch.logoImage !== undefined) c.logoImage = patch.logoImage || undefined;
+  if (patch.logoHideName !== undefined) c.logoHideName = patch.logoHideName || undefined;
   if (patch.theme !== undefined) c.theme = patch.theme;
   if (patch.customColor !== undefined) c.customColor = patch.customColor || undefined;
   if (patch.customBg !== undefined) c.customBg = patch.customBg || undefined;
