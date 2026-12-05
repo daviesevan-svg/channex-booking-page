@@ -4,17 +4,20 @@
 
 import type { LocaleCopy } from "./types";
 import cs from "./copy/cs.json";
+import da from "./copy/da.json";
 import de from "./copy/de.json";
 import el from "./copy/el.json";
 import es from "./copy/es.json";
 import fr from "./copy/fr.json";
 import it from "./copy/it.json";
 import mk from "./copy/mk.json";
+import nb from "./copy/nb.json";
 import nl from "./copy/nl.json";
 import pl from "./copy/pl.json";
 import pt from "./copy/pt.json";
 import sk from "./copy/sk.json";
+import sv from "./copy/sv.json";
 import th from "./copy/th.json";
 import tr from "./copy/tr.json";
 
-export const LOCALE_COPY: Record<string, LocaleCopy> = { cs, de, el, es, fr, it, mk, nl, pl, pt, sk, th, tr };
+export const LOCALE_COPY: Record<string, LocaleCopy> = { cs, da, de, el, es, fr, it, mk, nb, nl, pl, pt, sk, sv, th, tr };

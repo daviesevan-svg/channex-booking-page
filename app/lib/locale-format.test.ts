@@ -34,6 +34,9 @@ describe("money per guest language", () => {
     ["de", 20000, "JPY", "20.000 ¥"],
     ["de", 1234567.891, "KWD", "1.234.567,891 KWD"],
     ["sk", -5, "EUR", "-5,00 €"],
+    ["da", 1083.6, "EUR", "1.083,60 €"],
+    ["sv", 1083.6, "EUR", "1 083,60 €"],
+    ["nb", 1083.6, "EUR", "1 083,60 €"],
   ])("%s %s %s → %s", (lang, amount, currency, out) => {
     expect(nb(formatMoney(amount, currency, lang))).toBe(out);
   });
@@ -82,6 +85,12 @@ describe("dates per guest language", () => {
     expect(makeTranslator("de").dateRange("2026-12-14", "2026-12-16")).toBe("Mo., 14. – Mi., 16. Dez.");
     expect(makeTranslator("pl").date("2026-12-01", "month")).toBe("grudzień 2026");
     expect(makeTranslator("tr").date("2026-12-14", "day")).toBe("14 Ara Pzt");
+  });
+
+  it("Danish and Norwegian dot the day, Swedish doesn't", () => {
+    expect(makeTranslator("da").dateRange("2026-12-14", "2026-12-16")).toBe("man. 14. – ons. 16. dec.");
+    expect(makeTranslator("nb").date("2026-12-14", "dayYear")).toBe("man 14. des. 2026"); // date-fns nb: no dot on the weekday
+    expect(makeTranslator("sv").date("2026-12-14", "day")).toBe("mån 14 dec.");
   });
 
   it("the translator's money is the language's money", () => {

@@ -1,0 +1,33 @@
+{
+  "booking_confirmation": {
+    "subject": "Bestillingen din hos {hotel_name} er bekreftet ({reference})",
+    "heading": "Du er booket, {guest_first_name}!",
+    "intro": "Takk for at du bestilte direkte hos {hotel_name}. Her er detaljene for oppholdet ditt — vi gleder oss til å ønske deg velkommen.",
+    "outro": "Trenger du å gjøre en endring? Bruk knappen «Administrer bestilling» ovenfor når som helst. Vi ses snart!"
+  },
+  "booking_cancellation": {
+    "subject": "Bestillingen din hos {hotel_name} er avbestilt ({reference})",
+    "heading": "Bestillingen din er avbestilt",
+    "intro": "Vi har avbestilt bestillingen din hos {hotel_name}, {guest_first_name}. Detaljene for den avbestilte reservasjonen står nedenfor.",
+    "outro": "Hvis du ikke har bedt om dette, ta kontakt med oss med en gang."
+  },
+  "booking_failed": {
+    "subject": "Vi kunne ikke bekrefte bestillingen din hos {hotel_name} ({reference})",
+    "heading": "Beklager, {guest_first_name} — vi kunne ikke bekrefte bestillingen din",
+    "intro": "Dessverre ble rommet utsolgt før betalingen din var fullført, så vi kunne ikke bekrefte oppholdet ditt hos {hotel_name}. Vi har refundert hele beløpet på {refund_amount} til kortet ditt — det kan ta noen dager før det vises.",
+    "outro": "Vi beklager skuffelsen. Prøv gjerne andre datoer, og ta kontakt hvis vi kan hjelpe deg."
+  },
+  "booking_failed_refund_pending": {
+    "subject": "Vi kunne ikke bekrefte bestillingen din hos {hotel_name} ({reference})",
+    "heading": "Beklager, {guest_first_name} — vi kunne ikke bekrefte bestillingen din",
+    "intro": "Dessverre ble rommet utsolgt før betalingen din var fullført, så vi kunne ikke bekrefte oppholdet ditt hos {hotel_name}. Du har krav på full refusjon av {refund_amount}: Overnattingsstedet sender beløpet tilbake til kortet ditt, og det kan ta noen dager før det vises etter det.",
+    "outro": "Vi beklager skuffelsen. Hvis refusjonen ikke har kommet frem innen en uke, kan du bare svare på denne e-posten."
+  },
+  "review_request": {
+    "subject": "Hvordan var oppholdet ditt hos {hotel_name}?",
+    "subject2": "Har du et minutt til å vurdere oppholdet, {guest_first_name}?",
+    "subject3": "Siste sjanse til å vurdere oppholdet ditt hos {hotel_name}",
+    "heading": "Hvordan var oppholdet, {guest_first_name}?",
+    "intro": "Takk for at du bodde hos {hotel_name}. Vi vil gjerne høre hvordan det var — tilbakemeldingen din hjelper oss å bli bedre og hjelper fremtidige gjester med å velge.\n\nDet tar bare et minutt — trykk på en stjerne nedenfor for å begynne."
+  }
+}
