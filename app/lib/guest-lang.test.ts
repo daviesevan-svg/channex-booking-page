@@ -12,6 +12,12 @@ const req = (url: string, headers: Record<string, string> = {}) => new Request(u
 const hotel = { languages: ["en", "de", "fr", "nl"], defaultLanguage: "de" };
 
 describe("negotiateLang", () => {
+  it("reads a browser's no / nn / nb-NO as Norwegian Bokmål", () => {
+    expect(negotiateLang("no", ["en", "nb"])).toBe("nb");
+    expect(negotiateLang("nn-NO, en;q=0.5", ["en", "nb"])).toBe("nb");
+    expect(negotiateLang("nb-NO", ["en", "nb"])).toBe("nb");
+  });
+
   it("picks the highest-weighted enabled language, region tags stripped", () => {
     expect(negotiateLang("nl-BE;q=0.8, fr-CH, de;q=0.9", ["en", "de", "fr", "nl"])).toBe("fr");
     expect(negotiateLang("de-AT", ["en", "de"])).toBe("de");

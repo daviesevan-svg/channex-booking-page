@@ -41,10 +41,13 @@ export const MONEY_STYLES: Record<string, MoneyStyle> = {
   th: { group: ",", decimal: ".", after: false },
   cs: { group: NB, decimal: ",", after: true },
   sk: { group: NB, decimal: ",", after: true },
+  sv: { group: NB, decimal: ",", after: true },
+  nb: { group: NB, decimal: ",", after: true },
   pl: { group: NB, decimal: ",", after: true, minGroup2: true },
   pt: { group: NB, decimal: ",", after: true, minGroup2: true },
   fr: { group: NB, decimal: ",", after: true },
   de: { group: ".", decimal: ",", after: true },
+  da: { group: ".", decimal: ",", after: true },
   el: { group: ".", decimal: ",", after: true },
   it: { group: ".", decimal: ",", after: true },
   mk: { group: ".", decimal: ",", after: true },
@@ -100,6 +103,17 @@ const DOTTED_NUMERIC: Patterns = {
   rangeStart: "EEE d.",
 };
 
+const DOTTED_DAY: Patterns = {
+  ...DEFAULT_PATTERNS,
+  day: "EEE d. MMM",
+  dayYear: "EEE d. MMM yyyy",
+  short: "d. MMM",
+  long: "d. MMM yyyy",
+  longMonth: "d. MMMM yyyy",
+  dateTime: "d. MMM yyyy, HH:mm",
+  rangeStart: "EEE d.",
+};
+
 export const DATE_PATTERNS: Record<string, Patterns> = {
   en: DEFAULT_PATTERNS,
   sk: DOTTED_NUMERIC,
@@ -114,6 +128,11 @@ export const DATE_PATTERNS: Record<string, Patterns> = {
     dateTime: "d. MMM yyyy, HH:mm",
     rangeStart: "EEE, d.",
   },
+  // Danish and Norwegian put a full stop after the day ("man. 14. dec."),
+  // like German but without its comma; Swedish doesn't ("mån 14 dec.").
+  da: DOTTED_DAY,
+  nb: DOTTED_DAY,
+  sv: DEFAULT_PATTERNS,
   pl: { ...DEFAULT_PATTERNS, day: "EEE, d MMM", dayYear: "EEE, d MMM yyyy", rangeStart: "EEE, d" },
   es: { ...DEFAULT_PATTERNS, day: "EEE, d MMM", dayYear: "EEE, d MMM yyyy", rangeStart: "EEE, d" },
   fr: DEFAULT_PATTERNS,

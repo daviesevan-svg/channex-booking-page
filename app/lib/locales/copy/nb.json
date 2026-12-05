@@ -1,0 +1,47 @@
+{
+  "label": "Norsk",
+  "flag": "🇳🇴",
+  "search": {
+    "heading": "Bestill oppholdet ditt",
+    "intro": "Sjekk tilgjengelighet i sanntid og bestill oppholdet direkte hos oss.",
+    "promoText": "Legg til rabatt- eller bedriftskode",
+    "searchButton": "Søk etter rom"
+  },
+  "pages": {
+    "results": {
+      "heading": "Velg rom",
+      "editSearch": "Endre søk",
+      "cartTitle": "Ditt opphold",
+      "continueButton": "Gå videre til opplysninger"
+    },
+    "detail": {
+      "backLink": "Alle rom",
+      "amenitiesTitle": "I dette rommet",
+      "rateTitle": "Velg pris",
+      "addButton": "Legg til i oppholdet"
+    },
+    "checkout": {
+      "heading": "Dine opplysninger",
+      "guestSection": "Gjesteopplysninger",
+      "arrivalSection": "Ankomst og ønsker",
+      "requestsPlaceholder": "Stille rom, tidlig innsjekking, alt vi bør vite …",
+      "paymentSection": "Betaling",
+      "paymentNote": "Den fleksible prisen betales på stedet. Vi trenger bare et kort for å garantere bestillingen — du blir ikke belastet i dag.",
+      "completeButton": "Fullfør bestillingen"
+    },
+    "extras": {
+      "heading": "Oppgrader {room}",
+      "intro": "Valgfrie tillegg som gjør oppholdet ekstra spesielt.",
+      "stayTitle": "For hele oppholdet",
+      "summaryLabel": "Tillegg",
+      "continueButton": "Fortsett",
+      "skipButton": "Hopp over"
+    },
+    "confirmation": {
+      "heading": "Alt er klart",
+      "subtitle": "Oppholdet ditt hos {hotel} er bekreftet. En bekreftelse er på vei til e-posten din.",
+      "newBooking": "Gjør en ny bestilling"
+    }
+  },
+  "euOrderButton": "Bestill med betalingsplikt"
+}

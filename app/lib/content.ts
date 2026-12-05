@@ -578,6 +578,10 @@ export function guestDefaultLang(settings: Pick<SiteSettings, "languages" | "def
   return isLang(want) && enabledLanguages(settings).includes(want) ? want : DEFAULT_LANG;
 }
 
+/** Browsers send Norwegian as `no`, `nb` or `nn`; we serve it as `nb`. */
+const LANG_ALIASES: Record<string, string> = { no: "nb", nn: "nb" };
+const langAlias = (code: string): string => LANG_ALIASES[code] ?? code;
+
 /**
  * Best match for an Accept-Language header among `candidates` (enabled
  * languages, in the hotel's order). Honours q-weights; `de-AT` matches `de`.
@@ -592,7 +596,7 @@ export function negotiateLang(accept: string | null | undefined, candidates: rea
       const [tag, ...params] = part.trim().split(";");
       const q = params.map((x) => x.trim()).find((x) => x.startsWith("q="));
       const weight = q ? Number(q.slice(2)) : 1;
-      return { lang: tag.trim().toLowerCase().split("-")[0], weight: Number.isFinite(weight) ? weight : 0, i };
+      return { lang: langAlias(tag.trim().toLowerCase().split("-")[0]), weight: Number.isFinite(weight) ? weight : 0, i };
     })
     .filter((x) => x.lang && x.lang !== "*" && x.weight > 0)
     .sort((a, b) => b.weight - a.weight || a.i - b.i);

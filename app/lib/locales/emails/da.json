@@ -1,0 +1,33 @@
+{
+  "booking_confirmation": {
+    "subject": "Din booking hos {hotel_name} er bekræftet ({reference})",
+    "heading": "Du er booket, {guest_first_name}!",
+    "intro": "Tak, fordi du bookede direkte hos {hotel_name}. Her er oplysningerne om dit ophold — vi glæder os til at byde dig velkommen.",
+    "outro": "Skal du ændre noget? Brug knappen “Administrer booking” ovenfor når som helst. Vi ses snart!"
+  },
+  "booking_cancellation": {
+    "subject": "Din booking hos {hotel_name} er afbestilt ({reference})",
+    "heading": "Din booking er afbestilt",
+    "intro": "Vi har afbestilt din booking hos {hotel_name}, {guest_first_name}. Oplysningerne om den afbestilte reservation står nedenfor.",
+    "outro": "Hvis du ikke har bedt om dette, så kontakt os venligst med det samme."
+  },
+  "booking_failed": {
+    "subject": "Vi kunne ikke bekræfte din booking hos {hotel_name} ({reference})",
+    "heading": "Beklager, {guest_first_name} — vi kunne ikke bekræfte din booking",
+    "intro": "Desværre blev værelset udsolgt, før din betaling var gennemført, så vi kunne ikke bekræfte dit ophold hos {hotel_name}. Vi har refunderet hele beløbet på {refund_amount} til dit kort — der kan gå et par dage, før det vises.",
+    "outro": "Vi beklager skuffelsen. Prøv gerne andre datoer, og kontakt os endelig, hvis vi kan hjælpe."
+  },
+  "booking_failed_refund_pending": {
+    "subject": "Vi kunne ikke bekræfte din booking hos {hotel_name} ({reference})",
+    "heading": "Beklager, {guest_first_name} — vi kunne ikke bekræfte din booking",
+    "intro": "Desværre blev værelset udsolgt, før din betaling var gennemført, så vi kunne ikke bekræfte dit ophold hos {hotel_name}. Du har krav på fuld refusion af {refund_amount}: Overnatningsstedet sender beløbet tilbage til dit kort, og derefter kan der gå et par dage, før det vises.",
+    "outro": "Vi beklager skuffelsen. Hvis refusionen ikke er nået frem inden for en uge, så svar blot på denne e-mail."
+  },
+  "review_request": {
+    "subject": "Hvordan var dit ophold hos {hotel_name}?",
+    "subject2": "Har du et minut til at bedømme dit ophold, {guest_first_name}?",
+    "subject3": "Sidste chance for at anmelde dit ophold hos {hotel_name}",
+    "heading": "Hvordan var dit ophold, {guest_first_name}?",
+    "intro": "Tak, fordi du boede hos {hotel_name}. Vi vil meget gerne høre, hvordan det gik — din feedback hjælper os med at blive bedre og hjælper kommende gæster med at vælge.\n\nDet tager kun et minut — tryk blot på en stjerne nedenfor for at begynde."
+  }
+}

@@ -5,17 +5,20 @@
 import type { Dict } from "../i18n-dict";
 import en from "./en";
 import cs from "./cs";
+import da from "./da";
 import de from "./de";
 import el from "./el";
 import es from "./es";
 import fr from "./fr";
 import it from "./it";
 import mk from "./mk";
+import nb from "./nb";
 import nl from "./nl";
 import pl from "./pl";
 import pt from "./pt";
 import sk from "./sk";
+import sv from "./sv";
 import th from "./th";
 import tr from "./tr";
 
-export const GUEST_DICTS: Record<string, Dict> = { en, cs, de, el, es, fr, it, mk, nl, pl, pt, sk, th, tr };
+export const GUEST_DICTS: Record<string, Dict> = { en, cs, da, de, el, es, fr, it, mk, nb, nl, pl, pt, sk, sv, th, tr };
