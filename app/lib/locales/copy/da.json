@@ -1,0 +1,47 @@
+{
+  "label": "Dansk",
+  "flag": "🇩🇰",
+  "search": {
+    "heading": "Reservér dit ophold",
+    "intro": "Se aktuel ledighed, og book dit ophold direkte hos os.",
+    "promoText": "Tilføj en rabat- eller firmakode",
+    "searchButton": "Søg værelser"
+  },
+  "pages": {
+    "results": {
+      "heading": "Vælg dine værelser",
+      "editSearch": "Ret søgning",
+      "cartTitle": "Dit ophold",
+      "continueButton": "Fortsæt til oplysninger"
+    },
+    "detail": {
+      "backLink": "Alle værelser",
+      "amenitiesTitle": "I dette værelse",
+      "rateTitle": "Vælg din pris",
+      "addButton": "Føj til dit ophold"
+    },
+    "checkout": {
+      "heading": "Dine oplysninger",
+      "guestSection": "Gæsteoplysninger",
+      "arrivalSection": "Ankomst og ønsker",
+      "requestsPlaceholder": "Stille værelse, tidlig indtjekning, alt andet vi bør vide…",
+      "paymentSection": "Betaling",
+      "paymentNote": "Din fleksible pris betales på stedet. Vi skal kun bruge et kort til at garantere bookingen — du bliver ikke debiteret i dag.",
+      "completeButton": "Gennemfør booking"
+    },
+    "extras": {
+      "heading": "Tilvalg til {room}",
+      "intro": "Valgfrie tilvalg, der gør dit ophold til noget særligt.",
+      "stayTitle": "Til hele dit ophold",
+      "summaryLabel": "Tilvalg",
+      "continueButton": "Fortsæt",
+      "skipButton": "Spring over"
+    },
+    "confirmation": {
+      "heading": "Så er du klar",
+      "subtitle": "Dit ophold hos {hotel} er bekræftet. En bekræftelse er på vej til din e-mail.",
+      "newBooking": "Foretag en ny booking"
+    }
+  },
+  "euOrderButton": "Bestil med betalingspligt"
+}

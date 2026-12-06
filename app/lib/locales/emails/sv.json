@@ -1,0 +1,33 @@
+{
+  "booking_confirmation": {
+    "subject": "Din bokning hos {hotel_name} är bekräftad ({reference})",
+    "heading": "Nu är du bokad, {guest_first_name}!",
+    "intro": "Tack för att du bokade direkt hos {hotel_name}. Här är uppgifterna om din vistelse – vi ser fram emot att välkomna dig.",
+    "outro": "Behöver du ändra något? Använd knappen ”Hantera bokning” ovan när som helst. Välkommen!"
+  },
+  "booking_cancellation": {
+    "subject": "Din bokning hos {hotel_name} har avbokats ({reference})",
+    "heading": "Din bokning är avbokad",
+    "intro": "Vi har avbokat din bokning hos {hotel_name}, {guest_first_name}. Uppgifterna om den avbokade bokningen finns nedan.",
+    "outro": "Om du inte har begärt detta, kontakta oss omgående."
+  },
+  "booking_failed": {
+    "subject": "Vi kunde inte bekräfta din bokning hos {hotel_name} ({reference})",
+    "heading": "Tyvärr, {guest_first_name} – vi kunde inte bekräfta din bokning",
+    "intro": "Tyvärr blev rummet fullbokat innan din betalning hann slutföras, så vi kunde inte bekräfta din vistelse hos {hotel_name}. Vi har återbetalat hela beloppet på {refund_amount} till ditt kort – det kan ta några dagar innan det syns.",
+    "outro": "Vi beklagar besväret. Prova gärna andra datum, och hör av dig om vi kan hjälpa till."
+  },
+  "booking_failed_refund_pending": {
+    "subject": "Vi kunde inte bekräfta din bokning hos {hotel_name} ({reference})",
+    "heading": "Tyvärr, {guest_first_name} – vi kunde inte bekräfta din bokning",
+    "intro": "Tyvärr blev rummet fullbokat innan din betalning hann slutföras, så vi kunde inte bekräfta din vistelse hos {hotel_name}. Du har rätt till full återbetalning på {refund_amount}: boendet betalar tillbaka beloppet till ditt kort, och därefter kan det ta några dagar innan det syns.",
+    "outro": "Vi beklagar besväret. Om återbetalningen inte har kommit fram inom en vecka kan du bara svara på det här mejlet."
+  },
+  "review_request": {
+    "subject": "Hur var din vistelse hos {hotel_name}?",
+    "subject2": "Har du en minut att betygsätta din vistelse, {guest_first_name}?",
+    "subject3": "Sista chansen att lämna omdöme om din vistelse hos {hotel_name}",
+    "heading": "Hur var din vistelse, {guest_first_name}?",
+    "intro": "Tack för att du bodde hos {hotel_name}. Vi vill gärna höra hur det var – din feedback hjälper oss att bli bättre och hjälper framtida gäster att välja.\n\nDet tar bara en minut – tryck på en stjärna nedan för att börja."
+  }
+}

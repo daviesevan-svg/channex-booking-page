@@ -1,0 +1,47 @@
+{
+  "label": "Svenska",
+  "flag": "🇸🇪",
+  "search": {
+    "heading": "Boka din vistelse",
+    "intro": "Se aktuell tillgänglighet och boka din vistelse direkt hos oss.",
+    "promoText": "Lägg till kampanj- eller företagskod",
+    "searchButton": "Sök rum"
+  },
+  "pages": {
+    "results": {
+      "heading": "Välj rum",
+      "editSearch": "Ändra sökning",
+      "cartTitle": "Din vistelse",
+      "continueButton": "Fortsätt till uppgifter"
+    },
+    "detail": {
+      "backLink": "Alla rum",
+      "amenitiesTitle": "I rummet",
+      "rateTitle": "Välj pris",
+      "addButton": "Lägg till i vistelsen"
+    },
+    "checkout": {
+      "heading": "Dina uppgifter",
+      "guestSection": "Gästuppgifter",
+      "arrivalSection": "Ankomst och önskemål",
+      "requestsPlaceholder": "Tyst rum, tidig incheckning, något annat vi bör veta…",
+      "paymentSection": "Betalning",
+      "paymentNote": "Ditt flexibla pris betalas på plats. Vi behöver bara ett kort som garanti för bokningen – du debiteras inte i dag.",
+      "completeButton": "Slutför bokning"
+    },
+    "extras": {
+      "heading": "Förgyll din vistelse i {room}",
+      "intro": "Valfria tillval som gör din vistelse lite extra.",
+      "stayTitle": "För hela vistelsen",
+      "summaryLabel": "Tillval",
+      "continueButton": "Fortsätt",
+      "skipButton": "Hoppa över"
+    },
+    "confirmation": {
+      "heading": "Allt är klart",
+      "subtitle": "Din vistelse hos {hotel} är bekräftad. En bekräftelse skickas till din e-post.",
+      "newBooking": "Gör en ny bokning"
+    }
+  },
+  "euOrderButton": "Boka med betalningsskyldighet"
+}

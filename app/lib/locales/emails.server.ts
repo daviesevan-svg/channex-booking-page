@@ -3,17 +3,20 @@
 
 import type { LocaleEmails } from "./types";
 import cs from "./emails/cs.json";
+import da from "./emails/da.json";
 import de from "./emails/de.json";
 import el from "./emails/el.json";
 import es from "./emails/es.json";
 import fr from "./emails/fr.json";
 import it from "./emails/it.json";
 import mk from "./emails/mk.json";
+import nb from "./emails/nb.json";
 import nl from "./emails/nl.json";
 import pl from "./emails/pl.json";
 import pt from "./emails/pt.json";
 import sk from "./emails/sk.json";
+import sv from "./emails/sv.json";
 import th from "./emails/th.json";
 import tr from "./emails/tr.json";
 
-export const LOCALE_EMAILS: Record<string, LocaleEmails> = { cs, de, el, es, fr, it, mk, nl, pl, pt, sk, th, tr };
+export const LOCALE_EMAILS: Record<string, LocaleEmails> = { cs, da, de, el, es, fr, it, mk, nb, nl, pl, pt, sk, sv, th, tr };
