@@ -3,6 +3,8 @@
 // booking pages exactly — a copy-paste AI prompt plus drop-in brand.css and
 // tokens.json. Everything here mirrors what property/layout.tsx + app.css render,
 // so the exported values ARE what guests see on the booking engine.
+import { customFontFamilies, googleFontStack } from "./google-fonts";
+import { resolveTypeface } from "./typeface";
 import { getConfig } from "./config.server";
 import { DEFAULT_THEME, THEMES, fontPair } from "./content";
 import { getOverrides, getSettings } from "./overrides.server";
@@ -66,6 +68,7 @@ function resolveTokens(
   themeId: string | undefined,
   customBg: string | undefined,
   fontId: string | undefined,
+  custom: { fontHeading?: string; fontBody?: string } = {},
 ): BrandTokens {
   const isCustom = themeId === "custom" && !!accentIn;
   const preset = THEMES.find((t) => t.id === themeId) ?? THEMES.find((t) => t.id === DEFAULT_THEME)!;
@@ -76,7 +79,12 @@ function resolveTokens(
   const page = isCustom
     ? customBg || `color-mix(in oklab, ${accent} 7%, #ffffff)`
     : (THEME_DERIVED[preset.id] ?? THEME_DERIVED[DEFAULT_THEME]).page;
-  const font = fontPair(fontId);
+  // The pairing, with any Google family the property chose for headings/body.
+  const chosen = customFontFamilies(custom);
+  const font = resolveTypeface(fontPair(fontId), {
+    heading: chosen.heading && googleFontStack(chosen.heading),
+    body: chosen.body && googleFontStack(chosen.body),
+  });
   return {
     accent,
     accentDeep,
@@ -231,7 +239,7 @@ export async function buildBrandKit(pid: string): Promise<BrandKit> {
     getProperty(pid),
   ]);
   const hotelName = overrides.hotelName || "Our hotel";
-  const tokens = resolveTokens(settings.customColor, settings.theme, settings.customBg, settings.themeFont);
+  const tokens = resolveTokens(settings.customColor, settings.theme, settings.customBg, settings.themeFont, settings);
   const appUrl = getConfig().appUrl.replace(/\/+$/, "");
   // Prefer the shortcode/slug for a tidy link; it resolves to the same property.
   const bookingUrl = `${appUrl}/${property?.slug || pid}`;

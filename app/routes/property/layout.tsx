@@ -26,6 +26,8 @@ import {
 import { formatAddress } from "~/lib/address";
 import { NAV_LOADING } from "~/lib/nav-tags";
 import { FontFaces } from "~/components/font-faces";
+import { resolveTypeface } from "~/lib/typeface";
+import { customFontsFor } from "~/lib/google-fonts.server";
 import { CustomCss } from "~/components/custom-css";
 import { ConsentSettingsLink, TrackingRoot } from "~/components/tracking-scripts";
 import { PageViews } from "~/components/tracking-events";
@@ -163,14 +165,25 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   // nothing.
   const wantStyle = url.searchParams.get("style");
   const wantFont = url.searchParams.get("font");
+  // Google families being considered for headings / body. Present-and-empty
+  // means "back to the pair's own face", hence the null checks, not truthiness.
+  const wantHeading = url.searchParams.get("fh");
+  const wantBody = url.searchParams.get("fb");
   const token = url.searchParams.get("preview");
   const preview =
-    (wantStyle || wantFont) && token && (await verifyPreviewToken(token, pid))
+    (wantStyle || wantFont || wantHeading !== null || wantBody !== null) && token && (await verifyPreviewToken(token, pid))
       ? {
           style: wantStyle && isSiteStyleId(wantStyle) ? wantStyle : null,
           font: wantFont && isFontPairId(wantFont) ? wantFont : null,
+          heading: wantHeading,
+          body: wantBody,
         }
       : null;
+  // Only catalogue names survive customFontFamilies, and an unmirrored family
+  // simply has no rules yet — the preview then shows its fallback stack.
+  const fontHeading = preview && preview.heading !== null ? preview.heading : (settings.fontHeading ?? null);
+  const fontBody = preview && preview.body !== null ? preview.body : (settings.fontBody ?? null);
+  const customFonts = await customFontsFor({ fontHeading, fontBody });
 
   return {
     mode: "property" as const,
@@ -187,6 +200,9 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     customBg: settings.customBg,
     customCss: settings.customCss ?? null,
     themeFont: preview?.font ?? settings.themeFont,
+    // Resolved stacks + their @font-face rules, never family names: the
+    // catalogue that maps one to the other stays on the server.
+    customFonts,
     singleUnit: settings.singleUnit ?? false,
     lang,
     languages: enabledLanguages(settings),
@@ -314,12 +330,13 @@ export default function PropertyLayout({ loaderData, params }: Route.ComponentPr
   // page here, just not a hotel's.
   if (loaderData.mode === "passthrough") return <Outlet />;
 
-  const { property, currency, hotelName, logoImage, logoHideName, faviconImage, hasVouchers, hasOffers, theme, customColor, customBg, customCss, themeFont, singleUnit, lang, languages, origin, websiteRooms, navPages, pageSlugs, footer, siteStyle: siteStyleId, contact, termsUrl, privacyUrl, legalLinks, analytics, consent, footerBrand, adminHref } =
+  const { property, currency, hotelName, logoImage, logoHideName, faviconImage, hasVouchers, hasOffers, theme, customColor, customBg, customCss, themeFont, customFonts, singleUnit, lang, languages, origin, websiteRooms, navPages, pageSlugs, footer, siteStyle: siteStyleId, contact, termsUrl, privacyUrl, legalLinks, analytics, consent, footerBrand, adminHref } =
     loaderData;
   // Resolved once: its token overrides go on the wrapper below, and the same
   // definition is what the provider hands the section renderer.
   const style = siteStyle(siteStyleId ?? undefined);
   const font = fontPair(themeFont);
+  const typeface = resolveTypeface(font, customFonts);
   const [searchParams, setSearchParams] = useSearchParams();
   const { pathname: currentPath } = useLocation();
   const changeLang = (code: string) => {
@@ -444,10 +461,9 @@ export default function PropertyLayout({ loaderData, params }: Route.ComponentPr
       "--page": customBg || `color-mix(in oklab, ${customColor} 7%, #ffffff)`,
     });
   }
-  // Chosen font pairing (default = the fonts already loaded in root.tsx).
-  if (font.id !== "default") {
-    Object.assign(themeStyle, { "--font-serif": font.heading, "--font-sans": font.body });
-  }
+  // Chosen font pairing and any Google family replacing half of it (nothing
+  // for the untouched default — root.tsx already loaded those faces).
+  Object.assign(themeStyle, typeface.vars);
   // The template's token overrides, on the wrapper around EVERY guest page — so
   // the template carries through the whole journey, funnel and voucher flow and
   // manage pages included. They draw their corners and type sizes from these
@@ -524,7 +540,7 @@ export default function PropertyLayout({ loaderData, params }: Route.ComponentPr
       {/* Inline @font-face for the chosen pair, served from our own origin —
           see FontFaces. Rendered here rather than in `links()` because the pair
           only becomes known from loader data. */}
-      <FontFaces pair={font.id} />
+      <FontFaces pair={font.id} custom={customFonts.css} />
       {/* The property's own stylesheet, last so it wins ties with the theme —
           see app/components/custom-css.tsx and docs/custom-css.md. */}
       <CustomCss css={customCss} />

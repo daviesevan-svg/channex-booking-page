@@ -3,6 +3,8 @@ import { Outlet } from "react-router";
 import type { Route } from "./+types/embed.$channelId";
 import { CustomCss } from "~/components/custom-css";
 import { FontFaces } from "~/components/font-faces";
+import { resolveTypeface } from "~/lib/typeface";
+import { customFontsFor } from "~/lib/google-fonts.server";
 import { accentColors, mixWithWhite } from "~/lib/accessible-accent";
 import type { PropertyOutletContext } from "~/lib/booking-context";
 import { DEFAULT_THEME, fontPair, langFromRequest } from "~/lib/content";
@@ -33,6 +35,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     customBg: settings.customBg,
     customCss: settings.customCss ?? null,
     themeFont: settings.themeFont,
+    customFonts: await customFontsFor(settings),
     lang,
   };
 }
@@ -44,8 +47,9 @@ export function headers() {
 }
 
 export default function EmbedLayout({ loaderData }: Route.ComponentProps) {
-  const { currency, hotelName, theme, customColor, customBg, customCss, themeFont, lang } = loaderData;
+  const { currency, hotelName, theme, customColor, customBg, customCss, themeFont, customFonts, lang } = loaderData;
   const font = fontPair(themeFont);
+  const typeface = resolveTypeface(font, customFonts);
 
   const isCustom = theme === "custom" && !!customColor;
   const themeStyle = { background: "transparent" } as React.CSSProperties;
@@ -65,9 +69,7 @@ export default function EmbedLayout({ loaderData }: Route.ComponentProps) {
       "--page": customBg || `color-mix(in oklab, ${customColor} 7%, #ffffff)`,
     });
   }
-  if (font.id !== "default") {
-    Object.assign(themeStyle, { "--font-serif": font.heading, "--font-sans": font.body });
-  }
+  Object.assign(themeStyle, typeface.vars);
 
   const context: PropertyOutletContext = {
     property: { photos: [] },
@@ -81,7 +83,7 @@ export default function EmbedLayout({ loaderData }: Route.ComponentProps) {
       {/* Inline @font-face for the chosen pair, served from our own origin —
           see FontFaces. Rendered here rather than in `links()` because the pair
           only becomes known from loader data. */}
-      <FontFaces pair={font.id} />
+      <FontFaces pair={font.id} custom={customFonts.css} />
       <CustomCss css={customCss} />
       <Outlet context={context} />
     </div>

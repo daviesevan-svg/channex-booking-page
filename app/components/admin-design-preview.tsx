@@ -16,6 +16,9 @@ export function DesignPreview({
   token,
   style,
   font,
+  fontHeading,
+  fontBody,
+  reloadKey,
   saved,
 }: {
   /** The property's public page — the slug guests actually see, carrying an
@@ -27,13 +30,21 @@ export function DesignPreview({
   token: string;
   style: string;
   font: string;
+  /** Google families considered for headings / body ("" = the pair's face). */
+  fontHeading: string;
+  fontBody: string;
+  /** Changes when a picked family has been copied, so the frame reloads and
+   *  shows it — the URL alone hasn't changed by then. */
+  reloadKey: number;
   /** What is actually stored, so the panel can say when the two differ. */
-  saved: { style: string; font: string };
+  saved: { style: string; font: string; fontHeading: string; fontBody: string };
 }) {
   const t = useAdminT();
-  const unsaved = style !== saved.style || font !== saved.font;
+  const unsaved =
+    style !== saved.style || font !== saved.font || fontHeading !== saved.fontHeading || fontBody !== saved.fontBody;
   const src =
     `${path}?style=${encodeURIComponent(style)}&font=${encodeURIComponent(font)}` +
+    `&fh=${encodeURIComponent(fontHeading)}&fb=${encodeURIComponent(fontBody)}` +
     `&preview=${encodeURIComponent(token)}`;
 
   return (
@@ -63,7 +74,7 @@ export function DesignPreview({
           whole update mechanism. */}
       <div className="overflow-hidden rounded-[10px] border border-line-alt bg-surface-alt">
         <iframe
-          key={src}
+          key={`${src}#${reloadKey}`}
           src={src}
           title={t("previewTitle")}
           loading="lazy"
