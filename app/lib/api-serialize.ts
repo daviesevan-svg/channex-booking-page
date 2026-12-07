@@ -70,6 +70,8 @@ export function serializePropertyContent(
       accent,
       background: settings.customBg ?? null,
       font: settings.themeFont ?? null, // curated font-pair id; null = default fonts
+      font_heading: settings.fontHeading ?? null, // Google Fonts family replacing the pair's heading face
+      font_body: settings.fontBody ?? null,
     },
     pricing_display: {
       taxes_inclusive: settings.taxesInclusive === true,

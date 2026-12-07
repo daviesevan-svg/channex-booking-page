@@ -9,6 +9,7 @@ import { createPreviewToken } from "~/lib/site-preview.server";
 import { currentPropertyId, getProperty } from "~/lib/properties.server";
 import { langParam, pickLang, type SiteSettings } from "~/lib/content";
 import { checkCustomCss } from "~/lib/custom-css";
+import { ensureGoogleFont } from "~/lib/google-fonts.server";
 import { getSettings, saveBrand } from "~/lib/overrides.server";
 import { HOME_PAGE_ID, PAGE_TEXT_FIELDS, pageTextKey, sectionIdFor } from "~/lib/pages";
 import {
@@ -99,6 +100,14 @@ export async function loader({ request }: Route.LoaderArgs) {
   };
 }
 
+/** Mirrors the Google families named in a brand form (blank = none). */
+async function ensureChosenFonts(form: FormData): Promise<void> {
+  for (const field of ["fontHeading", "fontBody"]) {
+    const name = String(form.get(field) ?? "").trim();
+    if (name) await ensureGoogleFont(name);
+  }
+}
+
 export async function action({ request }: Route.ActionArgs) {
   await requireAdmin(request);
   const propertyId = await currentPropertyId(request);
@@ -128,8 +137,27 @@ export async function action({ request }: Route.ActionArgs) {
       const checked = checkCustomCss(String(css));
       if (!checked.ok) return { error: checked.reason };
     }
+    // Copy any newly chosen Google family into our storage BEFORE saving it, so
+    // a stored font always has files. A failure (unknown name, Google down)
+    // saves nothing and says why.
+    try {
+      await ensureChosenFonts(form);
+    } catch (e) {
+      return { error: (e as Error).message };
+    }
     await saveBrand(propertyId, form);
     return { styled: true as const };
+  }
+
+  // Picking a family in the font search copies it straight away (a fetcher), so
+  // the live preview can show it before anything is saved. Writes no settings.
+  if (form.get("op") === "prepareFont") {
+    try {
+      await ensureChosenFonts(form);
+      return { fontReady: String(form.get("fontHeading") || form.get("fontBody") || "") };
+    } catch (e) {
+      return { fontError: (e as Error).message };
+    }
   }
 
   // The template picker is its own small form, so it returns before any of the
@@ -371,6 +399,10 @@ function Editor({
   // control. The preview reads these; the forms still submit their own fields.
   const [pickStyle, setPickStyle] = useState(style);
   const [pickFont, setPickFont] = useState(settings.themeFont ?? "default");
+  const [pickHeading, setPickHeading] = useState(settings.fontHeading ?? "");
+  const [pickBody, setPickBody] = useState(settings.fontBody ?? "");
+  // Bumped when a picked family finishes copying, to reload the preview.
+  const [fontsReady, setFontsReady] = useState(0);
   const [list, setList] = useState(initial);
   const [adding, setAdding] = useState<SectionType | "">("");
 
@@ -453,6 +485,11 @@ function Editor({
             settings={settings}
             font={pickFont}
             onFont={setPickFont}
+            fontHeading={pickHeading}
+            fontBody={pickBody}
+            onFontHeading={setPickHeading}
+            onFontBody={setPickBody}
+            onFontReady={() => setFontsReady((n) => n + 1)}
             saving={saving}
             saved={styled}
           />
@@ -461,7 +498,15 @@ function Editor({
             token={previewToken}
             style={pickStyle}
             font={pickFont}
-            saved={{ style, font: settings.themeFont ?? "default" }}
+            fontHeading={pickHeading}
+            fontBody={pickBody}
+            reloadKey={fontsReady}
+            saved={{
+              style,
+              font: settings.themeFont ?? "default",
+              fontHeading: settings.fontHeading ?? "",
+              fontBody: settings.fontBody ?? "",
+            }}
           />
         </>
       )}

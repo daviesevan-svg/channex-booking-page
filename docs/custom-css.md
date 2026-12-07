@@ -13,7 +13,9 @@ Where to set it:
 
 Limits: 20 000 characters. `<` is escaped and `@import` is removed on save.
 External stylesheets and fonts are blocked by the page's Content-Security-Policy
-anyway; pick a typeface from the *Typeface* list, which is self-hosted.
+anyway. For type, pick a pairing from the *Typeface* list, or any Google Fonts
+family under *Any Google font* (API: `font_heading` / `font_body`) — both are
+served from our own origin.
 
 The sheet is rendered **after** the theme, so on equal specificity your rule
 wins. This page is the vocabulary it can target. Paste it into your AI
@@ -131,7 +133,8 @@ Scaling body text to 18px:
 | `--font-sans` | Body text |
 | `--font-serif` | Headings and the wordmark |
 
-Only families in the *Typeface* picker are loaded. To use the body family for
+Only the chosen pairing and any families picked under *Any Google font* are
+loaded; naming another family here falls back to a system face. To use the body family for
 headings too: `.ui-root { --font-serif: var(--font-sans) !important; }`.
 
 ## Hook classes

@@ -35,6 +35,7 @@ Everything below already exists and a section can read it with no new author inp
 | Address parts + lat/lng | `SiteSettings.address*`, `latitude`/`longitude` |
 | Logo, cover, hero image | `SiteSettings`, R2 |
 | Accent themes, font pairs | `THEMES`, `FONT_PAIRS` |
+| Any Google font (heading/body) | `google-fonts.ts` (catalogue lookup), `google-fonts.server.ts` (R2 mirror), `typeface.ts` (guest-side merge) |
 | Rooms: description, images, facilities, amenities, occupancy | `CatalogRoom` |
 | Rates + structured policies | `rate-policy.ts` |
 | Extras and vouchers, each with a photo | `extras.ts`, `vouchers.ts` |

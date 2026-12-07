@@ -3,6 +3,8 @@ import { apiError, authenticateApiKey } from "~/lib/api-auth.server";
 import { FONT_PAIRS, THEMES, isFontPairId, isThemeId } from "~/lib/content";
 import { CUSTOM_CSS_MAX, checkCustomCss } from "~/lib/custom-css";
 import { getSettings, patchSettings } from "~/lib/overrides.server";
+import { findGoogleFont } from "~/lib/google-fonts";
+import { ensureGoogleFont } from "~/lib/google-fonts.server";
 
 const HEX = /^#?[0-9a-fA-F]{6}$/;
 const norm = (v: string) => (v.startsWith("#") ? v.toLowerCase() : `#${v.toLowerCase()}`);
@@ -12,6 +14,8 @@ const view = (s: Awaited<ReturnType<typeof getSettings>>) => ({
   custom_color: s.customColor ?? null,
   custom_bg: s.customBg ?? null,
   font: s.themeFont ?? "default",
+  font_heading: s.fontHeading ?? null,
+  font_body: s.fontBody ?? null,
   custom_css: s.customCss ?? null,
   themes: THEMES.map((t) => ({ id: t.id, label: t.label, accent: t.accent })),
   fonts: FONT_PAIRS.map((f) => ({ id: f.id, label: f.label })),
@@ -21,7 +25,12 @@ const view = (s: Awaited<ReturnType<typeof getSettings>>) => ({
 //       (theme presets and font pairings; arbitrary fonts are never accepted —
 //       nobody has loaded them).
 // PATCH — sparse: theme (a preset id, "custom", or null for default),
-//       custom_color/custom_bg (#rrggbb, null clears), font (a pairing id).
+//       custom_color/custom_bg (#rrggbb, null clears), font (a pairing id),
+//       font_heading/font_body (any Google Fonts family name — matched
+//       case-insensitively against google-fonts-catalog.ts and stored in its
+//       canonical spelling — replacing that half of the pairing; null clears).
+//       A new family is copied to our own storage before the write (502 if
+//       Google can't be reached), so a stored family always has files.
 //       custom_css (a stylesheet for the guest pages, ≤ CUSTOM_CSS_MAX chars,
 //       null clears; `<` is escaped and @import dropped — see custom-css.ts and
 //       docs/custom-css.md for the token/hook vocabulary it targets).
@@ -64,6 +73,14 @@ export async function action({ request }: Route.ActionArgs) {
         if (!checked.ok) return apiError(422, "validation_error", `${checked.reason} (limit ${CUSTOM_CSS_MAX}).`);
         patch.customCss = checked.css || (null as never);
       }
+    } else if (k === "font_heading" || k === "font_body") {
+      const field = k === "font_heading" ? "fontHeading" : "fontBody";
+      if (v === null || v === "") patch[field] = null as never;
+      else {
+        const found = findGoogleFont(v);
+        if (!found) return apiError(422, "validation_error", `${k} must be a Google Fonts family name (e.g. "Barlow"), or null.`);
+        patch[field] = found.family;
+      }
     } else if (k === "font") {
       if (v === null || v === "default") patch.themeFont = null as never;
       else if (typeof v !== "string" || !isFontPairId(v)) {
@@ -74,6 +91,16 @@ export async function action({ request }: Route.ActionArgs) {
     }
   }
   if (Object.keys(patch).length === 0) return apiError(422, "validation_error", "No fields to update.");
+  // Copy any newly named family before writing anything, so a failure leaves
+  // the property exactly as it was.
+  for (const family of [patch.fontHeading, patch.fontBody]) {
+    if (!family) continue;
+    try {
+      await ensureGoogleFont(family);
+    } catch (e) {
+      return apiError(502, "font_unavailable", (e as Error).message);
+    }
+  }
   const settings = await patchSettings(auth.pid, patch);
   return Response.json({ data: view(settings) });
 }

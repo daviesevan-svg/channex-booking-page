@@ -8,9 +8,10 @@
 // through the AI paste-back flow on the widget page, so a hotel that didn't use
 // that had no way to change its type at all.
 
-import { useState } from "react";
-import { Form } from "react-router";
+import { useEffect, useState } from "react";
+import { Form, useFetcher } from "react-router";
 
+import { GoogleFontDatalist, GoogleFontPicker } from "~/components/admin-google-font-picker";
 import { SavedPill } from "~/components/admin-page-header";
 import { DEFAULT_THEME, FONT_PAIRS, THEMES } from "~/lib/content";
 import type { SiteSettings } from "~/lib/content";
@@ -26,6 +27,11 @@ export function BrandPanel({
   settings,
   font,
   onFont,
+  fontHeading,
+  fontBody,
+  onFontHeading,
+  onFontBody,
+  onFontReady,
   saving,
   saved,
 }: {
@@ -34,10 +40,29 @@ export function BrandPanel({
    *  so the preview beside this can follow along before anything is written. */
   font: string;
   onFont: (id: string) => void;
+  /** Google families SHOWN for headings / body ("" = the pair's own face). */
+  fontHeading: string;
+  fontBody: string;
+  onFontHeading: (family: string) => void;
+  onFontBody: (family: string) => void;
+  /** A picked family has been copied to our storage — the preview can now
+   *  show it, so it reloads. */
+  onFontReady: () => void;
   saving: boolean;
   saved: boolean;
 }) {
   const t = useAdminT();
+  // Copies a family the moment it's picked, so the preview can show it before
+  // Save. Nothing is written to the property; Save copies again (a no-op then).
+  const prepare = useFetcher<{ fontReady?: string; fontError?: string }>();
+  const pickFamily = (field: "fontHeading" | "fontBody", family: string) => {
+    (field === "fontHeading" ? onFontHeading : onFontBody)(family);
+    if (family) prepare.submit({ op: "prepareFont", [field]: family }, { method: "post" });
+  };
+  useEffect(() => {
+    if (prepare.state === "idle" && prepare.data?.fontReady) onFontReady();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prepare.state, prepare.data]);
   const activeTheme = settings.theme ?? DEFAULT_THEME;
   const [hex, setHex] = useState(settings.customColor || "#b5651d");
   const [bgHex, setBgHex] = useState(settings.customBg || "");
@@ -181,6 +206,36 @@ export function BrandPanel({
           </label>
         ))}
       </div>
+
+      {/* Any Google family, replacing the pairing's heading and/or body face.
+          Searchable over the whole catalogue; each family is copied to our own
+          storage on first use, so guests never load anything from Google. */}
+      <div className="mb-1 text-[13px] font-semibold text-secondary">{t("brandGoogleFonts")}</div>
+      <p className="mb-2.5 text-[12px] leading-[1.55] text-muted">{t("brandGoogleFontsIntro")}</p>
+      <GoogleFontDatalist />
+      <div className="mb-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <GoogleFontPicker
+          name="fontHeading"
+          label={t("brandFontHeading")}
+          value={fontHeading}
+          placeholder={t("brandFontFromPairing")}
+          onPick={(f) => pickFamily("fontHeading", f)}
+        />
+        <GoogleFontPicker
+          name="fontBody"
+          label={t("brandFontBody")}
+          value={fontBody}
+          placeholder={t("brandFontFromPairing")}
+          onPick={(f) => pickFamily("fontBody", f)}
+        />
+      </div>
+      <p className="mb-4 min-h-[18px] text-[12px]" aria-live="polite">
+        {prepare.state !== "idle" ? (
+          <span className="text-muted">{t("brandFontCopying")}</span>
+        ) : prepare.data?.fontError ? (
+          <span className="text-red-600">{prepare.data.fontError}</span>
+        ) : null}
+      </p>
 
       {/* Advanced: the property's own stylesheet. Collapsed by default — most
           hotels never need it, and the pickers above are the supported surface.

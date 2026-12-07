@@ -337,6 +337,11 @@ export interface SiteSettings {
   customBg?: string;
   /** Curated Google-Font pairing id (see FONT_PAIRS). Unset = default fonts. */
   themeFont?: string;
+  /** Any Google Fonts family (canonical name from google-fonts-catalog.ts) for
+   *  headings / body text, replacing that half of `themeFont`'s pair. Mirrored
+   *  into our R2 on save (google-fonts.server.ts) — never loaded from Google. */
+  fontHeading?: string;
+  fontBody?: string;
   /** The property's own stylesheet, rendered inside the guest wrapper (booking
    *  pages, website, voucher and manage pages, the embed widget). Sanitised on
    *  save AND render by app/lib/custom-css.ts; the vocabulary of tokens and

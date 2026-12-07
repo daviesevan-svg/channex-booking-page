@@ -33,10 +33,18 @@ export function DefaultFontFaces() {
   return <Faces id={DEFAULT_FONT_PAIR_ID} />;
 }
 
-/** A property's chosen pair. Renders nothing for the default one — the root
- *  layout has already emitted it, and declaring the same faces twice is only
- *  bytes. */
-export function FontFaces({ pair }: { pair: string | undefined }) {
-  if (!pair || pair === DEFAULT_FONT_PAIR_ID) return null;
-  return <Faces id={pair} />;
+/** A property's chosen pair, plus the rules for any Google family it picked
+ *  for headings or body (mirrored to our origin — google-fonts.server.ts). The
+ *  default pair renders nothing: the root layout has already emitted it. */
+export function FontFaces({ pair, custom }: { pair: string | undefined; custom?: string | null }) {
+  const showPair = !!pair && pair !== DEFAULT_FONT_PAIR_ID;
+  if (!showPair && !custom) return null;
+  return (
+    <>
+      {showPair && <Faces id={pair} />}
+      {/* Rules we generated from Google's css2 response; planMirror refuses any
+          that contain "<", so this can't close the element. */}
+      {custom ? <style dangerouslySetInnerHTML={{ __html: custom }} /> : null}
+    </>
+  );
 }

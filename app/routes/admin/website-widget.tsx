@@ -41,9 +41,16 @@ export async function loader({ request }: Route.LoaderArgs) {
     appUrl,
     accent: settings.theme === "custom" ? settings.customColor ?? null : null,
     themeName: settings.theme ?? "terracotta",
-    fontLabel: fontPair(settings.themeFont).label,
+    // The pairing, plus any Google family that replaces half of it.
+    fontLabel: [
+      fontPair(settings.themeFont).label,
+      settings.fontHeading && `headings: ${settings.fontHeading}`,
+      settings.fontBody && `body: ${settings.fontBody}`,
+    ]
+      .filter(Boolean)
+      .join(" · "),
     // Versions the preview iframe so it reloads when the theme changes.
-    themeVersion: `${settings.customColor ?? settings.theme ?? ""}-${settings.themeFont ?? ""}-${settings.customBg ?? ""}-${customCssVersion(settings.customCss)}`,
+    themeVersion: `${settings.customColor ?? settings.theme ?? ""}-${settings.themeFont ?? ""}-${settings.fontHeading ?? ""}-${settings.fontBody ?? ""}-${settings.customBg ?? ""}-${customCssVersion(settings.customCss)}`,
   };
 }
 

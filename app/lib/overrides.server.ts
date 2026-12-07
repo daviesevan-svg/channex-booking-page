@@ -1,3 +1,4 @@
+import { findGoogleFont } from "./google-fonts";
 import { getConfigKV, getConfigKVMany } from "./config.server";
 import { isSupportedCurrency } from "./currencies";
 import { checkCustomCss } from "./custom-css";
@@ -541,6 +542,21 @@ export async function saveBrand(pid: string, form: FormData): Promise<SiteSettin
     // arbitrary family, which would be a font nobody has loaded.
     themeFont: isFontPairId(font) && font !== "default" ? font : undefined,
   };
+  // Google families for headings / body. Absent field = untouched (an older
+  // form); blank = back to the pair's face; a name is stored in its canonical
+  // spelling, and only if it's in the catalogue. The caller has already
+  // mirrored it (ensureGoogleFont) — a family with no files would render as
+  // its fallback, so the action refuses to save one it couldn't copy.
+  for (const [field, prop] of [["fontHeading", "fontHeading"], ["fontBody", "fontBody"]] as const) {
+    const raw = form.get(field);
+    if (raw === null) continue;
+    const name = String(raw).trim();
+    if (!name) next[prop] = undefined;
+    else {
+      const found = findGoogleFont(name);
+      if (found) next[prop] = found.family;
+    }
+  }
   // The advanced stylesheet travels in the same form. Absent field = untouched
   // (an older form, or the API), so this save can't wipe a sheet it never saw;
   // present and blank = cleared. The action has already rejected an over-long

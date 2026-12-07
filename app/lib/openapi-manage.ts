@@ -282,6 +282,15 @@ export const manageSchemas = {
       custom_color: { type: ["string", "null"], description: "#rrggbb" },
       custom_bg: { type: ["string", "null"], description: "#rrggbb" },
       font: { type: ["string", "null"], description: "Curated font-pairing id." },
+      font_heading: {
+        type: ["string", "null"],
+        description:
+          "Any Google Fonts family name (case-insensitive, stored in its canonical spelling) for headings, replacing the pairing's heading face. Copied to our own storage on first use — guests never load from Google. 422 if not a Google Fonts family, 502 if it couldn't be copied; null clears.",
+      },
+      font_body: {
+        type: ["string", "null"],
+        description: "As font_heading, for body text.",
+      },
       custom_css: {
         type: ["string", "null"],
         maxLength: 20000,
@@ -668,8 +677,8 @@ export const managePaths = {
     delete: { summary: "Remove from sale", description: "Already-sold vouchers stay valid and redeemable.", security: manageAuth, tags: ["Management"], parameters: idParam, responses: baseResponses },
   },
   "/v1/manage/brand": {
-    ...managed("Theme", "Preset or custom colors + curated font pairing, with the valid vocabularies. One theme drives the booking pages and the widget."),
-    patch: writeOp("Change the theme", "Sparse: theme (preset id | 'custom' | null), custom_color/custom_bg (#rrggbb | null), font (curated pairing id — arbitrary families are never accepted), custom_css (a stylesheet for the guest pages, ≤ 20000 chars, null clears; see docs/custom-css.md for the tokens and ui-* hooks it targets). Invalid values are 422s, not silently kept.", "ManageBrandPatch"),
+    ...managed("Theme", "Preset or custom colors + curated font pairing (optionally with any Google Fonts family for headings/body), with the valid vocabularies. One theme drives the booking pages and the widget."),
+    patch: writeOp("Change the theme", "Sparse: theme (preset id | 'custom' | null), custom_color/custom_bg (#rrggbb | null), font (curated pairing id), font_heading/font_body (any Google Fonts family name, null clears), custom_css (a stylesheet for the guest pages, ≤ 20000 chars, null clears; see docs/custom-css.md for the tokens and ui-* hooks it targets). Invalid values are 422s, not silently kept.", "ManageBrandPatch"),
   },
   "/v1/manage/brand-kit": managed(
     "Brand kit (derived)",
