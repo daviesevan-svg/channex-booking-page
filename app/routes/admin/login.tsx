@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import { Form, redirect, useNavigation } from "react-router";
 
 import type { Route } from "./+types/login";
@@ -16,6 +17,7 @@ import {
   sendMagicLink,
 } from "~/lib/auth.server";
 import { adminLangFromRequest, adminT } from "~/lib/admin-i18n";
+import { partnerAccentVars } from "~/lib/partner-accent";
 import { getPartner } from "~/lib/partners.server";
 import { clientKey, rateLimit } from "~/lib/rate-limit.server";
 
@@ -35,6 +37,12 @@ export async function loader({ request }: Route.LoaderArgs) {
     adminLang: adminLangFromRequest(request),
     brandName: partner?.brandName ?? null,
     brandLogo: partner?.logoImage ?? null,
+    brandLogoHasName: Boolean(partner?.logoImage && partner.logoHasName),
+    accentVars: partnerAccentVars(partner?.accentColor) ?? null,
+    // A partner host is invite-only (canSignInOnHost): only users the partner
+    // set up can get a link. "New here? Create your account" would be a false
+    // promise there — and the partner doesn't want it implied either.
+    inviteOnly: Boolean(hostPartnerId),
   };
 }
 
@@ -73,30 +81,41 @@ export default function Login({ actionData, loaderData }: Route.ComponentProps) 
   const nav = useNavigation();
   const sending = nav.state === "submitting";
   const t = adminT(loaderData.adminLang);
+  const { inviteOnly } = loaderData;
+  const logoOnly = Boolean(loaderData.brandLogo && loaderData.brandLogoHasName);
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-6">
+    <main
+      className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-6"
+      style={(loaderData.accentVars ?? undefined) as CSSProperties | undefined}
+    >
       <div className="mb-6 flex items-center gap-3">
         {loaderData.brandLogo ? (
-          <img src={loaderData.brandLogo} alt="" className="h-8 max-w-[180px] object-contain" />
+          <img
+            src={loaderData.brandLogo}
+            alt={logoOnly ? (loaderData.brandName ?? "") : ""}
+            className={logoOnly ? "h-9 max-w-[240px] object-contain" : "h-8 max-w-[180px] object-contain"}
+          />
         ) : (
           <span
             className="inline-block h-3.5 w-3.5 rounded-[2px] bg-accent"
             style={{ transform: "rotate(45deg)" }}
           />
         )}
-        <span className="font-serif text-[22px] font-semibold">{loaderData.brandName ?? "Booking Admin"}</span>
+        {!logoOnly && (
+          <span className="font-serif text-[22px] font-semibold">{loaderData.brandName ?? "Booking Admin"}</span>
+        )}
       </div>
 
       {actionData?.ok ? (
         <div className="rounded-[14px] border border-line bg-surface p-6">
           <h1 className="mb-2 font-serif text-[22px] font-semibold">{t("loginCheckEmail")}</h1>
-          <p className="text-[15px] text-secondary">{t("loginLinkSent")}</p>
+          <p className="text-[15px] text-secondary">{t(inviteOnly ? "loginLinkSentInvite" : "loginLinkSent")}</p>
         </div>
       ) : (
         <Form method="post" className="rounded-[14px] border border-line bg-surface p-6">
-          <h1 className="mb-1 font-serif text-[24px] font-semibold">{t("loginTitle")}</h1>
-          <p className="mb-5 text-[14px] text-muted">{t("loginIntro")}</p>
+          <h1 className="mb-1 font-serif text-[24px] font-semibold">{t(inviteOnly ? "loginTitleInvite" : "loginTitle")}</h1>
+          <p className="mb-5 text-[14px] text-muted">{t(inviteOnly ? "loginIntroInvite" : "loginIntro")}</p>
           <label className="block text-[13px] font-semibold text-secondary">
             {t("loginEmail")}
             <input

@@ -122,6 +122,7 @@ export async function action({ request, params }: Route.ActionArgs) {
       adminHost,
       guestHost,
       logoImage,
+      logoHasName: form.get("logoHasName") === "1" || undefined,
       faviconImage,
     });
     if (provisioning) return { ok: true as const, provisioning };
@@ -304,6 +305,10 @@ export default function AdminPartner({ loaderData, actionData }: Route.Component
                 <FilePicker name="logoUpload" accept="image/*" />
               </div>
               <span className="mt-1 block text-[12px] text-faint">{t("wlpLogoHint")}</span>
+              <label className="mt-2 flex items-center gap-2 text-[13px] text-secondary">
+                <input type="checkbox" name="logoHasName" value="1" defaultChecked={p.logoHasName === true} />
+                {t("wlpLogoHasName")}
+              </label>
               {p.logoImage && (
                 <label className="mt-1 flex items-center gap-2 text-[12px] text-secondary">
                   <input type="checkbox" name="removeLogo" value="1" />

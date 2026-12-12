@@ -22,9 +22,24 @@ function Diamond({ size = 13 }: { size?: number }) {
   );
 }
 
-export function PropertyPicker({ items, subtitle, brandName, brandLogo }: { items: PickerCard[]; subtitle: string; brandName?: string; brandLogo?: string }) {
+export function PropertyPicker({
+  items,
+  subtitle,
+  brandName,
+  brandLogo,
+  brandLogoHasName,
+}: {
+  items: PickerCard[];
+  subtitle: string;
+  brandName?: string;
+  brandLogo?: string;
+  brandLogoHasName?: boolean;
+}) {
   // A white-label partner's guest host fronts their brand, never ours.
   const brand = brandName ?? "Roompanda";
+  // A wordmark logo already says the name; repeating it as text reads as a
+  // stutter. The name stays in the DOM for screen readers either way.
+  const logoOnly = Boolean(brandLogo && brandLogoHasName);
   if (items.length === 0) {
     return (
       <main className="mx-auto max-w-2xl px-7 py-24 text-center">
@@ -36,7 +51,7 @@ export function PropertyPicker({ items, subtitle, brandName, brandLogo }: { item
             style={{ transform: "rotate(45deg)" }}
           />
         )}
-        <h1 className="font-serif text-display-lg font-medium tracking-[-0.02em]">{brand}</h1>
+        <h1 className={logoOnly ? "sr-only" : "font-serif text-display-lg font-medium tracking-[-0.02em]"}>{brand}</h1>
         <p className="mt-4 text-secondary">
           Open <code className="rounded bg-chip px-1.5 py-0.5">/your-property-id</code> to book, or
           create a collection / mark a property “Public” in the admin to list it here.
@@ -56,7 +71,7 @@ export function PropertyPicker({ items, subtitle, brandName, brandLogo }: { item
             ) : (
               <Diamond />
             )}
-            <span className="font-serif text-title-sm font-semibold tracking-[-0.01em]">
+            <span className={logoOnly ? "sr-only" : "font-serif text-title-sm font-semibold tracking-[-0.01em]"}>
               {brand}
             </span>
           </div>

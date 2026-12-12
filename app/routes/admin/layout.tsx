@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   Form,
   Link,
@@ -17,6 +17,7 @@ import { accessActor, actorCanManageProperty, currentPropertyId, getVisiblePrope
 import type { MemberArea } from "~/lib/member-areas";
 import { isSuperadmin } from "~/lib/users.server";
 import { brandForUser, guestHostForProperty } from "~/lib/partners.server";
+import { partnerAccentVars } from "~/lib/partner-accent";
 import { hiddenPagesFor } from "~/lib/page-access.server";
 import { DEFAULT_LANG, enabledLanguages, langParam, langLabel } from "~/lib/content";
 import { getSettings } from "~/lib/overrides.server";
@@ -76,6 +77,10 @@ export async function loader({ request }: Route.LoaderArgs) {
   // never ours. Direct users keep the stock header (brand stays null).
   const partnerBrand = brand.partnerId ? brand.name : null;
   const partnerLogo = brand.partnerId ? (brand.logo ?? null) : null;
+  const partnerLogoHasName = Boolean(partnerLogo && brand.logoHasName);
+  // Their brand colour repaints the chrome (buttons, focus, active nav) — the
+  // same colour their login page and operator emails already carry.
+  const partnerAccent = brand.partnerId ? (partnerAccentVars(brand.accent) ?? null) : null;
   // Where "View site" must point. The link follows the PROPERTY, not the
   // viewer: a partner's hotel lives on that partner's guest host even when a
   // superadmin (who has no partner of their own) is the one looking, and slug
@@ -88,6 +93,8 @@ export async function loader({ request }: Route.LoaderArgs) {
     email,
     partnerBrand,
     partnerLogo,
+    partnerLogoHasName,
+    partnerAccent,
     guestOrigin,
     hiddenPages,
     hiddenAreas,
@@ -233,7 +240,7 @@ function PropertySwitcher({
 }
 
 export default function AdminLayout({ loaderData }: Route.ComponentProps) {
-  const { email, partnerBrand, partnerLogo, guestOrigin, hiddenPages, hiddenAreas, propertyId, properties, isSuperadmin, canManageCurrent, testMode, lang, languages, adminLang } =
+  const { email, partnerBrand, partnerLogo, partnerLogoHasName, partnerAccent, guestOrigin, hiddenPages, hiddenAreas, propertyId, properties, isSuperadmin, canManageCurrent, testMode, lang, languages, adminLang } =
     loaderData;
   const context: AdminContext = { propertyId, lang };
   const [navOpen, setNavOpen] = useState(true);
@@ -373,7 +380,7 @@ export default function AdminLayout({ loaderData }: Route.ComponentProps) {
     });
 
   return (
-    <div className="min-h-screen bg-page text-ink">
+    <div className="min-h-screen bg-page text-ink" style={(partnerAccent ?? undefined) as CSSProperties | undefined}>
       <header className="border-b border-nav-border bg-surface-alt">
         <div className={`flex ${shell} items-center justify-between gap-4 px-6 py-4`}>
           <div className="flex items-center gap-3">
@@ -387,14 +394,20 @@ export default function AdminLayout({ loaderData }: Route.ComponentProps) {
             </button>
             <Link to="/admin" className="flex items-center gap-3">
               {partnerLogo ? (
-                <img src={partnerLogo} alt="" className="h-7 max-w-[160px] object-contain" />
+                <img
+                  src={partnerLogo}
+                  alt={partnerLogoHasName ? (partnerBrand ?? "") : ""}
+                  className={partnerLogoHasName ? "h-8 max-w-[220px] object-contain" : "h-7 max-w-[160px] object-contain"}
+                />
               ) : (
                 <span
                   className="inline-block h-3 w-3 rounded-[2px] bg-accent"
                   style={{ transform: "rotate(45deg)" }}
                 />
               )}
-              <span className="font-serif text-[19px] font-semibold">{partnerBrand ?? "Booking Admin"}</span>
+              {!partnerLogoHasName && (
+                <span className="font-serif text-[19px] font-semibold">{partnerBrand ?? "Booking Admin"}</span>
+              )}
             </Link>
           </div>
           <div className="flex items-center gap-5 text-[13px] text-muted">
