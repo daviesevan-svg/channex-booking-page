@@ -38,6 +38,10 @@ export interface Partner {
   /** Brand mark (/images/… path) shown in the admin chrome, on their login
    *  page, and on their guest-host picker — wherever the diamond would be. */
   logoImage?: string;
+  /** The logo is a wordmark that already spells the brand name, so the chrome
+   *  shows the logo ALONE instead of logo + name as text (which reads as the
+   *  name twice). The name stays as the image's alt text. */
+  logoHasName?: boolean;
   /** Favicon (/images/… path) served on the partner's admin and guest hosts
    *  (root.tsx). Unset = the platform favicon.ico. */
   faviconImage?: string;
@@ -142,6 +146,8 @@ export interface Brand {
   accent?: string;
   /** Brand mark path — shown where the diamond would be. */
   logo?: string;
+  /** The logo already spells the name — show it without the name as text. */
+  logoHasName?: boolean;
   /** Set when this is a partner brand (surfaces may behave differently). */
   partnerId?: string;
   /** The partner's guest booking hostname — where "view site" style links must
@@ -159,6 +165,7 @@ export function brandOf(partner: Partner | undefined): Brand {
         emailFrom: partner.emailFrom ? `${partner.brandName} <${partner.emailFrom}>` : undefined,
         accent: partner.accentColor || undefined,
         logo: partner.logoImage || undefined,
+        logoHasName: partner.logoImage ? partner.logoHasName === true : undefined,
         partnerId: partner.id,
         guestHost: partner.guestHost || undefined,
       }
