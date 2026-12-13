@@ -30,6 +30,8 @@ export interface PickerData {
    *  ours (the component's default). */
   brandName?: string;
   brandLogo?: string;
+  /** The logo already spells the brand name: render it without the name. */
+  brandLogoHasName?: boolean;
 }
 
 /** First cover photo among a collection's member properties (checks a few, then
@@ -65,6 +67,7 @@ export async function loadPartnerPicker(partner: {
   id: string;
   brandName: string;
   logoImage?: string;
+  logoHasName?: boolean;
 }): Promise<PickerData> {
   const properties = (await getProperties()).filter((p) => p.public && p.partnerId === partner.id);
   const items: PickerCard[] = await Promise.all(
@@ -87,6 +90,7 @@ export async function loadPartnerPicker(partner: {
     subtitle: subtitle(properties.length, "property"),
     brandName: partner.brandName,
     brandLogo: partner.logoImage || undefined,
+    brandLogoHasName: Boolean(partner.logoImage && partner.logoHasName),
   };
 }
 
