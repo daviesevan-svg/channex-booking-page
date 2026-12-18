@@ -11,7 +11,8 @@ import {
   getVisibleCollections,
   updateCollection,
 } from "~/lib/collections.server";
-import { getConfig } from "~/lib/config.server";
+import { adminOriginFor, collectionPublicUrl } from "~/lib/collection-hosts.server";
+import { getPartner } from "~/lib/partners.server";
 import { FONT_PAIRS, isThemeId, THEMES } from "~/lib/content";
 import { getVisibleProperties } from "~/lib/properties.server";
 import { propertyActivity } from "~/lib/property-activity.server";
@@ -101,8 +102,9 @@ export async function loader({ params, request }: Route.LoaderArgs) {
           ]),
         });
 
-  const appUrl = getConfig().appUrl.replace(/\/+$/, "");
-  return { collection, properties, external, directory, q, appUrl };
+  // Follows the collection's partner, not this admin's host (collection-hosts).
+  const publicUrl = await collectionPublicUrl(collection, request);
+  return { collection, properties, external, directory, q, publicUrl };
 }
 
 const MODES: MembershipMode[] = ["private", "official", "curated", "open"];
@@ -116,7 +118,8 @@ const modeOf = (v: FormDataEntryValue | null): MembershipMode =>
 async function notifyProperty(
   propertyId: string,
   kind: "added" | "invited" | "approved" | "declined",
-  collection: { name: string; slug: string },
+  collection: { name: string; slug: string; owner?: string },
+  request: Request,
 ): Promise<void> {
   try {
     const prop = await getProperty(propertyId);
@@ -124,16 +127,21 @@ async function notifyProperty(
       console.log(`[collections] no owner for ${propertyId}; skipping ${kind} notice`);
       return;
     }
-    const appUrl = getConfig().appUrl.replace(/\/+$/, "");
-    const ov = await getOverrides(propertyId);
+    // The page link follows the collection's partner; "manage" goes to the admin
+    // the RECIPIENT signs in to, which follows their property's partner.
+    const [ov, collectionUrl, propertyPartner] = await Promise.all([
+      getOverrides(propertyId),
+      collectionPublicUrl(collection, request),
+      getPartner(prop.partnerId),
+    ]);
     await sendCollectionMembershipEmail({
       pid: propertyId,
       to: prop.owner,
       kind,
       propertyName: ov.hotelName || prop.name,
       collectionName: collection.name,
-      collectionUrl: `${appUrl}/c/${collection.slug}`,
-      manageUrl: `${appUrl}/admin/collections`,
+      collectionUrl,
+      manageUrl: `${adminOriginFor(propertyPartner, request)}/admin/collections`,
     });
   } catch (e) {
     console.log(`[collections] ${kind} notice failed for ${propertyId}: ${e instanceof Error ? e.message : e}`);
@@ -170,7 +178,7 @@ export async function action({ params, request }: Route.ActionArgs) {
     const res = await addMemberByCollection(params.slug, propertyId);
     if ("error" in res) return { errorKey: `coAddErr_${res.error}` as const };
     const c = (await getVisibleCollections(request)).find((x) => x.slug === params.slug);
-    if (c) await notifyProperty(propertyId, res.status === "invited" ? "invited" : "added", c);
+    if (c) await notifyProperty(propertyId, res.status === "invited" ? "invited" : "added", c, request);
     return { okKey: `coAdded_${res.status}` as const };
   }
   if (intent === "removeMember") {
@@ -182,7 +190,7 @@ export async function action({ params, request }: Route.ActionArgs) {
     const approved = intent === "approveRequest";
     if (await resolveMembership(params.slug, propertyId, approved)) {
       const c = (await getVisibleCollections(request)).find((x) => x.slug === params.slug);
-      if (c) await notifyProperty(propertyId, approved ? "approved" : "declined", c);
+      if (c) await notifyProperty(propertyId, approved ? "approved" : "declined", c, request);
     }
     return { okKey: "coRequestResolved" as const };
   }
@@ -257,10 +265,11 @@ function Trading({ activity }: { activity: PropertyActivity | null }) {
 }
 
 export default function AdminCollection({ loaderData, actionData }: Route.ComponentProps) {
-  const { collection: c, properties, external, directory, q, appUrl } = loaderData;
+  const { collection: c, properties, external, directory, q, publicUrl } = loaderData;
   const nav = useNavigation();
   const saving = nav.state === "submitting";
-  const host = appUrl.replace(/^https?:\/\//, "");
+  // Everything before the slug, for the editable link prefix.
+  const host = publicUrl.replace(/^https?:\/\//, "").replace(/\/c\/[^/]*$/, "");
   const selected = new Set(c.propertyIds);
   const t = useAdminT();
 
@@ -280,13 +289,14 @@ export default function AdminCollection({ loaderData, actionData }: Route.Compon
           >
             {t("caTitle")}
           </Link>
-          <Link
-            to={`/c/${c.slug}`}
+          <a
+            href={publicUrl}
             target="_blank"
+            rel="noreferrer"
             className="rounded-[10px] border border-line-alt bg-surface-alt px-[16px] py-[9px] text-[13px] font-semibold text-secondary hover:border-accent hover:text-accent"
           >
             {t("coViewPage")}
-          </Link>
+          </a>
         </div>
       </div>
 

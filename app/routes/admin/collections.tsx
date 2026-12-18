@@ -18,16 +18,24 @@ import {
   requestToJoin,
   resolveMembership,
 } from "~/lib/collections.server";
-import { getConfig } from "~/lib/config.server";
+import { adminOriginFor, collectionPublicUrl, partnerForCollection } from "~/lib/collection-hosts.server";
 import { getHotelNames, getOverrides, getSettings } from "~/lib/overrides.server";
 import { sendCollectionRequestEmail } from "~/lib/email.server";
 import { getVisibleProperties } from "~/lib/properties.server";
 import { useAdminT } from "~/lib/admin-i18n";
 
 export async function loader({ request }: Route.LoaderArgs) {
-  await requireAdmin(request);
+  const email = await requireAdmin(request);
   await requirePageAllowed(request, "collections");
-  const collections = await getVisibleCollections(request);
+  // Public links follow each COLLECTION's partner (its owner's), never the
+  // viewer's host — and they're absolute, because a partner admin host serves
+  // no /c/ pages (see collection-hosts.server).
+  const collections = await Promise.all(
+    (await getVisibleCollections(request)).map(async (c) => ({
+      ...c,
+      publicUrl: await collectionPublicUrl(c, request),
+    })),
+  );
 
   // The other side of the relationship: collections that list one of YOUR
   // properties. An operator may add a property without asking, so the property
@@ -39,27 +47,41 @@ export async function loader({ request }: Route.LoaderArgs) {
   // One bulk KV read for every name, not a get per property.
   const hotelNames = await getHotelNames(mine.map((p) => p.id));
   const names = new Map(mine.map((p) => [p.id, hotelNames.get(p.id) || p.name] as const));
-  const listings = (await membershipsForProperties([...myIds]))
-    // Your own collections are managed above; don't show them twice.
-    .filter((m) => !operated.has(m.collection.slug))
-    .map((m) => ({
-      slug: m.collection.slug,
-      collectionName: m.collection.name,
-      propertyId: m.member.propertyId,
-      propertyName: names.get(m.member.propertyId) ?? m.member.propertyId,
-      status: m.member.status,
-    }));
+  const listings = await Promise.all(
+    (await membershipsForProperties([...myIds]))
+      // Your own collections are managed above; don't show them twice.
+      .filter((m) => !operated.has(m.collection.slug))
+      .map(async (m) => ({
+        slug: m.collection.slug,
+        collectionName: m.collection.name,
+        publicUrl: await collectionPublicUrl(m.collection, request),
+        propertyId: m.member.propertyId,
+        propertyName: names.get(m.member.propertyId) ?? m.member.propertyId,
+        status: m.member.status,
+      })),
+  );
 
   // Collections your properties could ask to join. Only curated and open accept
   // requests, so invite-only ones aren't offered — a button that always fails is
   // worse than no button.
-  const joinable = (await joinableCollections([...myIds], operated)).map((j) => ({
-    ...j,
-    options: j.eligiblePropertyIds.map((id) => ({ id, name: names.get(id) ?? id })),
-  }));
+  const joinable = await Promise.all(
+    (await joinableCollections([...myIds], operated)).map(async (j) => {
+      const col = await getCollectionBySlug(j.slug);
+      return {
+        ...j,
+        publicUrl: await collectionPublicUrl(col ?? j, request),
+        options: j.eligiblePropertyIds.map((id) => ({ id, name: names.get(id) ?? id })),
+      };
+    }),
+  );
 
-  const appUrl = getConfig().appUrl.replace(/\/+$/, "");
-  return { collections, listings, joinable, appUrl };
+  // Where a NEW collection will live: its creator becomes the owner, so here —
+  // and only here — the viewer's partner is the right one.
+  const newHost = (await collectionPublicUrl({ owner: email, slug: "" }, request))
+    .replace(/^https?:\/\//, "")
+    .replace(/\/c\/$/, "");
+
+  return { collections, listings, joinable, newHost };
 }
 
 export async function action({ request }: Route.ActionArgs) {
@@ -97,7 +119,9 @@ export async function action({ request }: Route.ActionArgs) {
         collectionOperatorEmails(slug),
         getCollectionBySlug(slug),
       ]);
-      const appUrl = getConfig().appUrl.replace(/\/+$/, "");
+      // The operators review on the admin their collection's partner signs in
+      // to — our hosts stop admitting a partner's users once it has its own.
+      const adminOrigin = adminOriginFor(col ? await partnerForCollection(col) : undefined, request);
       const location = [settings.addressCity, settings.addressCountry].filter(Boolean).join(", ");
       await sendCollectionRequestEmail({
         pid: propertyId,
@@ -105,7 +129,7 @@ export async function action({ request }: Route.ActionArgs) {
         propertyName: ov.hotelName || mine.name,
         propertyLocation: location || undefined,
         collectionName: col?.name ?? slug,
-        reviewUrl: `${appUrl}/admin/collections/${slug}`,
+        reviewUrl: `${adminOrigin}/admin/collections/${slug}`,
       });
     }
     return { error: null, requestOkKey: `coReq_${res.status}` as const };
@@ -133,10 +157,9 @@ export function meta({ matches }: Route.MetaArgs) {
 }
 
 export default function AdminCollections({ loaderData, actionData }: Route.ComponentProps) {
-  const { collections, listings, joinable, appUrl } = loaderData;
+  const { collections, listings, joinable, newHost } = loaderData;
   const nav = useNavigation();
   const saving = nav.state === "submitting";
-  const host = appUrl.replace(/^https?:\/\//, "");
   const t = useAdminT();
 
   return (
@@ -162,7 +185,7 @@ export default function AdminCollections({ loaderData, actionData }: Route.Compo
               <div className="min-w-0">
                 <div className="font-semibold">{c.name}</div>
                 <div className="mt-0.5 font-mono text-[12px] text-muted-2">
-                  {host}/c/{c.slug}
+                  {c.publicUrl.replace(/^https?:\/\//, "")}
                 </div>
                 <div className="mt-0.5 text-[12px] text-muted">
                   {t(c.propertyIds.length === 1 ? "coProperties_one" : "coProperties_other", {
@@ -172,9 +195,9 @@ export default function AdminCollections({ loaderData, actionData }: Route.Compo
                 </div>
               </div>
               <div className="flex flex-none items-center gap-4 text-[13px] font-semibold">
-                <Link to={`/c/${c.slug}`} target="_blank" className="text-muted hover:text-accent">
+                <a href={c.publicUrl} target="_blank" rel="noreferrer" className="text-muted hover:text-accent">
                   {t("coView")}
-                </Link>
+                </a>
                 <Link to={`/admin/collections/${c.slug}`} className="text-accent hover:underline">
                   {t("coEdit")}
                 </Link>
@@ -212,9 +235,9 @@ export default function AdminCollections({ loaderData, actionData }: Route.Compo
               >
                 <span className="font-semibold text-ink">{l.propertyName}</span>
                 <span className="text-muted">{t("coListedInOn")}</span>
-                <Link to={`/c/${l.slug}`} target="_blank" className="font-semibold text-accent hover:underline">
+                <a href={l.publicUrl} target="_blank" rel="noreferrer" className="font-semibold text-accent hover:underline">
                   {l.collectionName}
-                </Link>
+                </a>
                 {l.status !== "active" && (
                   <span className="rounded-full bg-chip px-2 py-0.5 text-[11px] font-semibold text-muted">
                     {t(`coStatus_${l.status}`)}
@@ -277,9 +300,9 @@ export default function AdminCollections({ loaderData, actionData }: Route.Compo
                 className="flex flex-wrap items-center gap-3 rounded-[10px] border border-line-alt bg-surface-alt px-4 py-3 text-[13px]"
               >
                 <input type="hidden" name="slug" value={j.slug} />
-                <Link to={`/c/${j.slug}`} target="_blank" className="font-semibold text-ink hover:text-accent">
+                <a href={j.publicUrl} target="_blank" rel="noreferrer" className="font-semibold text-ink hover:text-accent">
                   {j.name}
-                </Link>
+                </a>
                 {j.destination && <span className="text-muted">{j.destination}</span>}
                 <span className="rounded-full bg-chip px-2 py-0.5 text-[11px] font-semibold text-muted">
                   {t(j.memberCount === 1 ? "coJoinMembers_one" : "coJoinMembers_other", { n: String(j.memberCount) })}
@@ -316,7 +339,7 @@ export default function AdminCollections({ loaderData, actionData }: Route.Compo
           {t("coName")}
           <input name="name" placeholder="The Laurel Collection" className={FIELD_INPUT} />
           <span className="mt-1 block text-[11px] font-normal text-faint">
-            {t("coNameHint", { host })}
+            {t("coNameHint", { host: newHost })}
           </span>
         </label>
         {actionData?.error && <p className="text-[13px] text-red-600">{actionData.error}</p>}

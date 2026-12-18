@@ -7,7 +7,7 @@ import { requirePageAllowed } from "~/lib/page-access.server";
 import { getVisibleCollections } from "~/lib/collections.server";
 import { getCollectionAnalytics } from "~/lib/collection-analytics.server";
 import { getProperties } from "~/lib/properties.server";
-import { getConfig } from "~/lib/config.server";
+import { collectionPublicUrl } from "~/lib/collection-hosts.server";
 import { COUNTRIES } from "~/lib/countries";
 import { useAdminLang, useAdminT } from "~/lib/admin-i18n";
 
@@ -37,10 +37,9 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     clicks: Number(r.clicks),
   }));
 
-  const appUrl = getConfig().appUrl.replace(/\/+$/, "");
   return {
     collection: { name: collection.name, slug: collection.slug },
-    landingUrl: `${appUrl}/c/${collection.slug}`,
+    landingUrl: await collectionPublicUrl(collection, request),
     days,
     data,
     topProperties,

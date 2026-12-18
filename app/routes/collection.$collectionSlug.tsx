@@ -1,6 +1,6 @@
 import { differenceInCalendarDays, parseISO } from "date-fns";
 import { useEffect, useRef, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router";
+import { redirect, useNavigate, useParams, useSearchParams } from "react-router";
 
 import type { Route } from "./+types/collection.$collectionSlug";
 import { FontFaces } from "~/components/font-faces";
@@ -8,7 +8,8 @@ import { CalendarPopover } from "~/components/calendar-popover";
 import { GuestSelector } from "~/components/guest-selector";
 import { accentColors } from "~/lib/accessible-accent";
 import { getCollectionBySlug } from "~/lib/collections.server";
-import { DEFAULT_BRAND } from "~/lib/partners.server";
+import { brandOf, getPartner, partnerIdForAdminHost, partnerIdForGuestHost } from "~/lib/partners.server";
+import { originFor, partnerForCollection } from "~/lib/collection-hosts.server";
 import { queueCollectionEvent } from "~/lib/collection-analytics.server";
 import { getCatalogRooms } from "~/lib/catalog.server";
 import { getConfig } from "~/lib/config.server";
@@ -38,6 +39,9 @@ import { useDateRange } from "~/lib/use-date-range";
 type PropView = {
   pid: string;
   urlSeg: string;
+  /** Where "View property" goes: a path on this host, or an absolute URL when
+   *  the member's booking page lives on another one. */
+  href: string;
   name: string;
   area: string;
   typeLabel: string;
@@ -57,8 +61,26 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   const collection = await getCollectionBySlug(params.collectionSlug);
   if (!collection) throw new Response("Not Found", { status: 404 });
 
-  const lang = langFromRequest(request);
+  // Which host serves this page follows the collection's partner (its owner's),
+  // exactly as slug paths do for properties (property-scope.server):
+  //   • a partner ADMIN host serves no public pages at all;
+  //   • a partner GUEST host serves only that partner's collections — another
+  //     tenant's page must not render under their brand;
+  //   • anywhere else, a partner collection moves to its partner's guest host,
+  //     so links shared before the partner existed land on the right brand.
+  //     Temporary, so a collection whose owner leaves the partner gets our
+  //     address back without browsers remembering the old answer.
   const url = new URL(request.url);
+  const partner = await partnerForCollection(collection);
+  if (await partnerIdForAdminHost(url.hostname)) throw new Response("Not Found", { status: 404 });
+  const hostPartnerId = await partnerIdForGuestHost(url.hostname);
+  if (hostPartnerId) {
+    if (partner?.id !== hostPartnerId) throw new Response("Not Found", { status: 404 });
+  } else if (partner?.guestHost) {
+    throw redirect(`${originFor(partner.guestHost, request)}${url.pathname}${url.search}`, 302);
+  }
+
+  const lang = langFromRequest(request);
   const checkin = url.searchParams.get("checkin");
   const checkout = url.searchParams.get("checkout");
   const occ = readOccupancy(url.searchParams);
@@ -70,6 +92,20 @@ export async function loader({ params, request }: Route.LoaderArgs) {
 
   // Map property ids → registry ref (for the pretty URL segment / name fallback).
   const registry = new Map((await getProperties()).map((p) => [p.id, p]));
+  // Where each member's booking page lives. On a partner guest host only that
+  // partner's properties resolve (property-scope.server), so any other member —
+  // a direct hotel in a curated collection, another partner's — gets an
+  // absolute link to its own home. Our shared host serves every slug, so there
+  // everything stays relative.
+  const homeOrigin = new Map<string | undefined, string | null>();
+  const memberBase = async (ref: { partnerId?: string }, seg: string): Promise<string> => {
+    if (!hostPartnerId || ref.partnerId === hostPartnerId) return `/${seg}`;
+    if (!homeOrigin.has(ref.partnerId)) {
+      const host = ref.partnerId ? (await getPartner(ref.partnerId))?.guestHost : undefined;
+      homeOrigin.set(ref.partnerId, originFor(host, request));
+    }
+    return `${homeOrigin.get(ref.partnerId)}/${seg}`;
+  };
 
   // Build a view-model per member property. When dates are set, price each one
   // live from its own inventory (this is the cross-property availability the
@@ -138,6 +174,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
         }
       }
 
+      const href = await memberBase(ref, ref.slug || pid);
       return {
         pid,
         ref,
@@ -147,6 +184,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
         view: {
           pid,
           urlSeg: ref.slug || pid,
+          href,
           name: overrides.hotelName || ref.name,
           area: settings.addressCity || settings.addressRegion || "",
           typeLabel: overrides.propertyType || (settings.singleUnit ? "Apartment" : "Hotel"),
@@ -232,7 +270,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     availableCount,
     lang,
     mapKey: getConfig().googleMapKey ?? "",
-    footerBrand: DEFAULT_BRAND.name,
+    footerBrand: brandOf(partner).name,
   };
 }
 
@@ -374,13 +412,16 @@ export default function CollectionPage({ loaderData }: Route.ComponentProps) {
     } catch {
       /* telemetry must never block navigation */
     }
-    const base = `/${p.urlSeg}`;
-    if (!hasDates) return navigate(base);
+    // `href` is absolute when the member lives on another host (see the
+    // loader); the router only navigates within this origin.
+    const go = (to: string) => (/^https?:/.test(to) ? window.location.assign(to) : navigate(to));
+    const base = p.href;
+    if (!hasDates) return go(base);
     const qs = writeOccupancy(
       new URLSearchParams({ checkin, checkout }),
       occupancy,
     );
-    navigate(`${base}/rooms?${qs.toString()}`);
+    go(`${base}/rooms?${qs.toString()}`);
   };
 
   const clickPin = (id: string) => {
@@ -678,8 +719,8 @@ export default function CollectionPage({ loaderData }: Route.ComponentProps) {
       <footer className="border-t" style={{ borderColor: "#ece4d8", background: "#fffdfa" }}>
         <div className="mx-auto flex max-w-[1420px] flex-wrap items-center justify-between gap-4 px-[clamp(16px,4vw,32px)] py-[22px] text-caption" style={{ color: "var(--color-muted-2)" }}>
           <span>© 2026 {name} · {tr.t("allRightsReserved")}</span>
-          {/* Collections are our own destination platform — never a partner's,
-              so the attribution is always ours. */}
+          {/* Attribution follows the collection's partner (its owner's), like a
+              property page's footer follows the property's. */}
           <span>{tr.t("footerRight", { brand: footerBrand })}</span>
         </div>
       </footer>
