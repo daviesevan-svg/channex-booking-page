@@ -263,6 +263,16 @@ describe("refsFromStripeCheckoutEvent (webhook)", () => {
     expect(refsFromStripeCheckoutEvent({ type: "payment_intent.succeeded", data: { object: { id: "pi_1" } } })).toBeNull();
   });
 
+  it("also finalizes on a delayed method's async_payment_succeeded, but not its failure", () => {
+    const object = { id: "cs_mb", client_reference_id: "LATEPAY1", metadata: { pid: "prop_hotel" } };
+    expect(refsFromStripeCheckoutEvent({ type: "checkout.session.async_payment_succeeded", data: { object } })).toEqual({
+      ref: "LATEPAY1",
+      sessionId: "cs_mb",
+      kind: "booking",
+    });
+    expect(refsFromStripeCheckoutEvent({ type: "checkout.session.async_payment_failed", data: { object } })).toBeNull();
+  });
+
   it("is a no-op (idempotent skip) when the verified event has no reference", () => {
     expect(
       refsFromStripeCheckoutEvent({

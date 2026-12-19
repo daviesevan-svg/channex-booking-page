@@ -800,9 +800,11 @@ export async function action({ params, request }: Route.ActionArgs) {
           : tr.t("stripeSubmitGuarantee", { hotel: hotelName, room: roomName, dates: dateLabel }),
     });
     let sessionUrl: string | undefined;
+    let sessionId: string | undefined;
     try {
       const session = await createCheckoutSession(account, sessionParams, reference);
       sessionUrl = session.url;
+      sessionId = session.id;
     } catch (e) {
       // Stripe is connected but rejected the session — log the real reason
       // (acct/capability/amount/currency) so this isn't mistaken for "not set up".
@@ -820,7 +822,7 @@ export async function action({ params, request }: Route.ActionArgs) {
       traceSubmit({ provider: "stripe", pending_found: true, outcome: "error", error: "stripe session missing url", http_status: 200 });
       return { paymentError: "failed" as const };
     }
-    await stashPending(reference, { ...pending, paymentUrl: sessionUrl });
+    await stashPending(reference, { ...pending, paymentUrl: sessionUrl, stripeSessionId: sessionId });
     await writeWebCheckoutIdem(stay.channelId, fingerprint, { kind: "payment", reference, url: sessionUrl });
     traceSubmit({ provider: "stripe", pending_found: true, outcome: "pending_payment", http_status: 302 });
     throw redirect(sessionUrl);
