@@ -190,6 +190,8 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     property: { address: overrides.address, phone: overrides.phone, photos: [] },
     currency: settings.currency || "GBP",
     hotelName: overrides.hotelName || "Your hotel",
+    // Server clock, so the server render and hydration agree on New Year's Eve.
+    year: new Date().getUTCFullYear(),
     logoImage: settings.logoImage || null,
     logoHideName: settings.logoHideName ?? false,
     faviconImage: settings.faviconImage || null,
@@ -330,7 +332,7 @@ export default function PropertyLayout({ loaderData, params }: Route.ComponentPr
   // page here, just not a hotel's.
   if (loaderData.mode === "passthrough") return <Outlet />;
 
-  const { property, currency, hotelName, logoImage, logoHideName, faviconImage, hasVouchers, hasOffers, theme, customColor, customBg, customCss, themeFont, customFonts, singleUnit, lang, languages, origin, websiteRooms, navPages, pageSlugs, footer, siteStyle: siteStyleId, contact, termsUrl, privacyUrl, legalLinks, analytics, consent, footerBrand, adminHref } =
+  const { property, currency, hotelName, year, logoImage, logoHideName, faviconImage, hasVouchers, hasOffers, theme, customColor, customBg, customCss, themeFont, customFonts, singleUnit, lang, languages, origin, websiteRooms, navPages, pageSlugs, footer, siteStyle: siteStyleId, contact, termsUrl, privacyUrl, legalLinks, analytics, consent, footerBrand, adminHref } =
     loaderData;
   // Resolved once: its token overrides go on the wrapper below, and the same
   // definition is what the provider hands the section renderer.
@@ -684,7 +686,7 @@ export default function PropertyLayout({ loaderData, params }: Route.ComponentPr
               website layer, and an Impressum a guest can't reach from the page
               they're on is the one thing German law is asking for. */}
           <span className="flex flex-wrap items-center gap-2">
-            <span>© 2026 {hotelName} · {tr.t("allRightsReserved")}</span>
+            <span>© {year} {hotelName} · {tr.t("allRightsReserved")}</span>
             {legalLinks.map((l) => (
               <Fragment key={l.url}>
                 <span className="text-faint">·</span>
