@@ -1,4 +1,4 @@
-import { useOutletContext } from "react-router";
+import { useOutletContext, useRouteLoaderData } from "react-router";
 
 import { DEFAULT_LANG } from "./content";
 
@@ -26,4 +26,18 @@ const NO_CONTEXT: PropertyOutletContext = {
   lang: DEFAULT_LANG,
 };
 
-export const useProperty = () => useOutletContext<PropertyOutletContext>() ?? NO_CONTEXT;
+const fallbacks = new Map<string, PropertyOutletContext>();
+
+/** The property layout's context, or — on a page with no property above it —
+ *  the fallback in the page's own language. That language is the root loader's,
+ *  the same one whose dictionary root registered; without it the date picker
+ *  and guest selector on the collection page were English in every language. */
+export const useProperty = (): PropertyOutletContext => {
+  const ctx = useOutletContext<PropertyOutletContext>();
+  const rootLang = (useRouteLoaderData("root") as { lang?: string } | undefined)?.lang;
+  if (ctx) return ctx;
+  if (!rootLang || rootLang === NO_CONTEXT.lang) return NO_CONTEXT;
+  let fb = fallbacks.get(rootLang);
+  if (!fb) fallbacks.set(rootLang, (fb = { ...NO_CONTEXT, lang: rootLang }));
+  return fb;
+};

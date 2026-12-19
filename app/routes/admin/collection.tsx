@@ -226,7 +226,7 @@ export async function action({ params, request }: Route.ActionArgs) {
     customBg: String(form.get("customBg") || ""),
     themeFont: String(form.get("themeFont") || ""),
   });
-  if ("error" in res) return { error: res.error };
+  if ("error" in res) return { error: null, saveErrorKey: `coErr_${res.error}` as const, errorSlug: res.slug };
   // Slug may have changed → land on the (possibly new) editor URL.
   return redirect(`/admin/collections/${res.collection.slug}`);
 }
@@ -323,7 +323,7 @@ export default function AdminCollection({ loaderData, actionData }: Route.Compon
             </label>
             <label className="block text-[13px] font-semibold text-secondary">
               {t("coDestination")} <span className="font-normal text-faint">{t("coEyebrowNote")}</span>
-              <input name="destination" defaultValue={c.destination} placeholder="Dublin" className={FIELD_INPUT} />
+              <input name="destination" defaultValue={c.destination} placeholder={t("coDestinationPlaceholder")} className={FIELD_INPUT} />
             </label>
             <label className="block text-[13px] font-semibold text-secondary">
               {t("coPhone")} <span className="font-normal text-faint">{t("coHeaderNote")}</span>
@@ -335,7 +335,7 @@ export default function AdminCollection({ loaderData, actionData }: Route.Compon
             <input
               name="heading"
               defaultValue={c.heading}
-              placeholder="Choose where you'll stay"
+              placeholder={t("coHeadingPlaceholder")}
               className={FIELD_INPUT}
             />
             <span className="mt-1 block text-[11px] font-normal text-faint">
@@ -348,7 +348,7 @@ export default function AdminCollection({ loaderData, actionData }: Route.Compon
               name="intro"
               defaultValue={c.intro}
               rows={2}
-              placeholder="Hotels, guesthouses and self-catering homes across the city — all bookable direct, with no booking fees."
+              placeholder={t("coIntroPlaceholder")}
               className={`${FIELD_INPUT} resize-y`}
             />
           </label>
@@ -465,6 +465,9 @@ export default function AdminCollection({ loaderData, actionData }: Route.Compon
           </label>
         </section>
 
+        {actionData && "saveErrorKey" in actionData && actionData.saveErrorKey && (
+          <p className="text-[13px] text-red-600">{t(actionData.saveErrorKey, { slug: actionData.errorSlug })}</p>
+        )}
         {actionData?.error && <p className="text-[13px] text-red-600">{actionData.error}</p>}
 
         <div className="flex items-center gap-4">
@@ -485,6 +488,18 @@ export default function AdminCollection({ loaderData, actionData }: Route.Compon
         <section className="mt-6 rounded-[14px] border border-line bg-surface p-6">
           <h2 className="font-serif text-[19px] font-semibold">{t("coMembersTitle")}</h2>
           <p className="mt-1 text-[13px] text-muted">{t(`coModeHelp_${c.membershipMode}`)}</p>
+
+          {/* The outcome of the add / remove / approve that just ran. */}
+          {actionData && "okKey" in actionData && actionData.okKey && (
+            <p className="mt-4 rounded-[10px] border border-emerald-200 bg-emerald-50 px-4 py-3 text-[13px] text-emerald-800">
+              {t(actionData.okKey)}
+            </p>
+          )}
+          {actionData && "errorKey" in actionData && actionData.errorKey && (
+            <p className="mt-4 rounded-[10px] border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] text-amber-800">
+              {t(actionData.errorKey)}
+            </p>
+          )}
 
           {external.length > 0 && (
             <div className="mt-4 flex flex-col gap-2">
