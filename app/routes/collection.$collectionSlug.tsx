@@ -81,6 +81,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   }
 
   const lang = langFromRequest(request);
+  const str = serverTranslator(lang);
   const checkin = url.searchParams.get("checkin");
   const checkout = url.searchParams.get("checkout");
   const occ = readOccupancy(url.searchParams);
@@ -137,10 +138,11 @@ export async function loader({ params, request }: Route.LoaderArgs) {
             adults: occ.adults,
             childrenAge: childrenAgeParam(occ.childrenAge),
           },
-          { gate: true },
+          // `lang` so a room's own translated facilities arrive, not the default text.
+          { gate: true, lang },
         ).catch(() => []);
         soldOut = rooms.length === 0;
-        const taxConfig = taxConfigFrom(settings, serverTranslator(lang));
+        const taxConfig = taxConfigFrom(settings, str);
         let cheapest = Infinity;
         let cheapestRoom: (typeof rooms)[number] | null = null;
         for (const room of rooms) {
@@ -168,7 +170,12 @@ export async function loader({ params, request }: Route.LoaderArgs) {
         }
         if (cheapestRoom) {
           if (!photo) photo = cheapestRoom.photos?.[0]?.url ?? null;
-          chips = (cheapestRoom.facilities ?? []).slice(0, 3);
+          // As on the results page: the structured amenities (translated)
+          // first, then the room's free-text facilities.
+          chips = [
+            ...(cheapestRoom.amenities ?? []).map((k) => str.t(`am_${k}`)),
+            ...(cheapestRoom.facilities ?? []),
+          ].slice(0, 3);
           fromPrice = formatMoney(cheapest, currency, lang);
           fromPriceNum = cheapest;
         }
@@ -187,7 +194,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
           href,
           name: overrides.hotelName || ref.name,
           area: settings.addressCity || settings.addressRegion || "",
-          typeLabel: overrides.propertyType || (settings.singleUnit ? "Apartment" : "Hotel"),
+          typeLabel: overrides.propertyType || str.t(settings.singleUnit ? "typeApartment" : "typeHotel"),
           photo,
           chips,
           fromPrice,
@@ -271,6 +278,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     lang,
     mapKey: getConfig().googleMapKey ?? "",
     footerBrand: brandOf(partner).name,
+    year: new Date().getUTCFullYear(),
   };
 }
 
@@ -355,6 +363,7 @@ export default function CollectionPage({ loaderData }: Route.ComponentProps) {
     lang,
     mapKey,
     footerBrand,
+    year,
   } = loaderData;
 
   const tr = makeTranslator(lang);
@@ -570,7 +579,7 @@ export default function CollectionPage({ loaderData }: Route.ComponentProps) {
       <div className="mx-auto max-w-[1420px] px-[clamp(16px,4vw,32px)] pb-2 pt-[34px]">
         <div className="mb-3 text-caption font-semibold uppercase tracking-[0.16em] text-accent">
           {destination ? `${destination} · ` : ""}
-          {properties.length} {properties.length === 1 ? "property" : "properties"}
+          {tr.p("propertyCount", properties.length)}
         </div>
         <h1 className="mb-2 font-serif text-[clamp(30px,6vw,42px)] font-medium leading-[1.05] tracking-[-0.02em]">
           {heading || tr.t("collectionHeading")}
@@ -718,7 +727,7 @@ export default function CollectionPage({ loaderData }: Route.ComponentProps) {
       {/* footer */}
       <footer className="border-t" style={{ borderColor: "#ece4d8", background: "#fffdfa" }}>
         <div className="mx-auto flex max-w-[1420px] flex-wrap items-center justify-between gap-4 px-[clamp(16px,4vw,32px)] py-[22px] text-caption" style={{ color: "var(--color-muted-2)" }}>
-          <span>© 2026 {name} · {tr.t("allRightsReserved")}</span>
+          <span>© {year} {name} · {tr.t("allRightsReserved")}</span>
           {/* Attribution follows the collection's partner (its owner's), like a
               property page's footer follows the property's. */}
           <span>{tr.t("footerRight", { brand: footerBrand })}</span>

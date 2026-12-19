@@ -92,7 +92,7 @@ export async function action({ request }: Route.ActionArgs) {
 
   if (intent === "add") {
     const name = String(form.get("name") || "").trim();
-    if (!name) return { error: "Give your collection a name." };
+    if (!name) return { error: null, errorKey: "coNameRequired" as const };
     const col = await createCollection(name, email);
     return redirect(`/admin/collections/${col.slug}`);
   }
@@ -337,12 +337,14 @@ export default function AdminCollections({ loaderData, actionData }: Route.Compo
         <h2 className="font-serif text-[18px] font-semibold">{t("coNewCollection")}</h2>
         <label className="block max-w-md text-[13px] font-semibold text-secondary">
           {t("coName")}
-          <input name="name" placeholder="The Laurel Collection" className={FIELD_INPUT} />
+          <input name="name" placeholder={t("coNamePlaceholder")} className={FIELD_INPUT} />
           <span className="mt-1 block text-[11px] font-normal text-faint">
             {t("coNameHint", { host: newHost })}
           </span>
         </label>
-        {actionData?.error && <p className="text-[13px] text-red-600">{actionData.error}</p>}
+        {actionData && "errorKey" in actionData && actionData.errorKey && (
+          <p className="text-[13px] text-red-600">{t(actionData.errorKey)}</p>
+        )}
         <div>
           <button
             type="submit"

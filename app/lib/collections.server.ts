@@ -232,22 +232,22 @@ export async function canAccessCollection(request: Request, slug: string): Promi
   return (await getVisibleCollections(request)).some((c) => c.slug === normalizeSlug(slug));
 }
 
+/** Why a collection edit was refused. A code, not a sentence: the admin shows
+ *  it in the operator's own language (`coErr_<code>`). */
+export type CollectionEditError = "not_found" | "slug_format" | "slug_reserved" | "slug_taken";
+
 /** Validates a desired collection `slug` against `list` (excluding `currentSlug`
  *  when renaming). Collections live under /c/ so they don't clash with property
  *  slugs; they only need a valid format, a non-reserved value, and uniqueness
- *  among collections. Returns an error string, or null when usable. */
+ *  among collections. Returns the reason it can't be used, or null when usable. */
 export function collectionSlugError(
   slug: string,
   currentSlug: string,
   list: Collection[],
-): string | null {
-  if (!isValidSlugFormat(slug)) {
-    return "Use 3–50 lowercase letters, numbers or hyphens — no spaces, and no leading or trailing hyphen.";
-  }
-  if (RESERVED_SLUGS.has(slug)) return `"${slug}" is reserved — pick another.`;
-  if (list.some((c) => c.slug !== currentSlug && c.slug === slug)) {
-    return `"${slug}" is already taken by another collection.`;
-  }
+): CollectionEditError | null {
+  if (!isValidSlugFormat(slug)) return "slug_format";
+  if (RESERVED_SLUGS.has(slug)) return "slug_reserved";
+  if (list.some((c) => c.slug !== currentSlug && c.slug === slug)) return "slug_taken";
   return null;
 }
 
@@ -312,16 +312,16 @@ function reconcileMembers(members: CollectionMember[], ids: string[], now: strin
 export async function updateCollection(
   slug: string,
   patch: Partial<Omit<Collection, "owner" | "members">>,
-): Promise<{ ok: true; collection: Collection } | { error: string }> {
+): Promise<{ ok: true; collection: Collection } | { error: CollectionEditError; slug: string }> {
   const current = normalizeSlug(slug);
   const c = await readOne(current);
-  if (!c) return { error: "Collection not found." };
+  if (!c) return { error: "not_found", slug: current };
 
   let renamedFrom: string | undefined;
   if (patch.slug !== undefined) {
     const s = normalizeSlug(patch.slug);
     const err = collectionSlugError(s, c.slug, await readAll());
-    if (err) return { error: err };
+    if (err) return { error: err, slug: s };
     if (s !== c.slug) renamedFrom = c.slug;
     c.slug = s;
   }
