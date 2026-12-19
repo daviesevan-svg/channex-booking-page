@@ -12,6 +12,7 @@ export const BOOKING_TRACE_EVENTS = {
   channexPush: "booking.channex_push",
   stripeWebhook: "stripe.webhook",
   stripeReturn: "stripe.return",
+  stripeReconcile: "stripe.reconcile",
   vivaWebhook: "viva.webhook",
   vivaReturn: "viva.return",
   iyzicoReturn: "iyzico.return",

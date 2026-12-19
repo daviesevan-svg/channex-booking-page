@@ -410,13 +410,19 @@ export async function action({ request }: Route.ActionArgs) {
       productDescription: `${checkin} – ${checkout} · ${nights} night${nights !== 1 ? "s" : ""}`,
     });
     let url: string | undefined;
+    let sessionId: string | undefined;
     try {
-      url = (await createCheckoutSession(account, params, reference)).url;
+      const session = await createCheckoutSession(account, params, reference);
+      url = session.url;
+      sessionId = session.id;
     } catch (e) {
       console.log(`[api] stripe session failed pid=${pid} acct=${account}: ${e instanceof Error ? e.message : e}`);
       return apiError(502, "payment_error", "Couldn't start the payment session. Please try again.");
     }
     if (!url) return apiError(502, "payment_error", "Couldn't start the payment session. Please try again.");
+    // Re-stash with the session id so the reconcile cron can finish this booking
+    // if neither the guest's return nor the webhook arrives.
+    await stashPending(reference, { ...pending, paymentUrl: url, stripeSessionId: sessionId });
     // `amount_due: 0` with a payment_url looks contradictory unless we say why:
     // a guarantee-card hold takes card details without charging anything. A
     // caller relaying this to a guest needs to know which it is.

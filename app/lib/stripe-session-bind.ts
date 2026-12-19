@@ -195,13 +195,18 @@ export function shouldRefundMismatchedSession(reason: SessionBindReason): boolea
   return reason === "amount_mismatch" || reason === "currency_mismatch";
 }
 
-/** Pull ref + session id from a verified checkout.session.completed event.
+/** Checkout events that can carry a finished payment. `completed` covers
+ *  cards and wallets (MB WAY included); a delayed method (Multibanco, SEPA)
+ *  completes unpaid and pays later with `async_payment_succeeded`. */
+const FINALIZING_CHECKOUT_EVENTS = new Set(["checkout.session.completed", "checkout.session.async_payment_succeeded"]);
+
+/** Pull ref + session id from a verified checkout event (see above).
  *  The webhook trusts Stripe's client_reference_id, never a query param. */
 export function refsFromStripeCheckoutEvent(event: {
   type?: string;
   data?: { object?: Record<string, unknown> };
 }): { ref: string; sessionId: string; kind: "voucher" | "booking" } | null {
-  if (event.type !== "checkout.session.completed") return null;
+  if (!event.type || !FINALIZING_CHECKOUT_EVENTS.has(event.type)) return null;
   const s = event.data?.object ?? {};
   const ref = typeof s.client_reference_id === "string" ? s.client_reference_id : "";
   const sessionId = typeof s.id === "string" ? s.id : "";
