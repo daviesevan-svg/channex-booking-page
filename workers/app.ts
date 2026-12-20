@@ -2,6 +2,7 @@ import { createRequestHandler } from "react-router";
 
 import { scheduledGoogleAriSync, scheduledGoogleAriWindowSync } from "../app/lib/google-ari/push.server";
 import { retryGoogleAriRepairs } from "../app/lib/google-ari/repair.server";
+import { reconcileStripePendings } from "../app/lib/stripe-reconcile.server";
 import { processImageCleanup } from "../app/lib/image-gc.server";
 import { refreshMergedGoogleFeed } from "../app/lib/google-merged-feed.server";
 import { refreshMergedVrFeed } from "../app/lib/google-merged-vr-feed.server";
@@ -105,6 +106,7 @@ export default {
   },
   // Cron (see wrangler.jsonc `triggers.crons`):
   //   * * * * *     minute repair of Google queue admissions (at most 25)
+  //                 + every 5th minute, Stripe reconcile (stripe-reconcile.server.ts)
   //   */15 * * * *  image cleanup
   //   10 * * * *    hotel-midnight Early Bird / Last Minute Google refresh
   //   0 */6 * * *   maintenance, one job at a time (not Google's full sync)
@@ -113,6 +115,11 @@ export default {
   async scheduled(controller, _env, ctx) {
     if (controller.cron === "* * * * *") {
       ctx.waitUntil(retryGoogleAriRepairs().catch((e) => console.error("[cron] Google ARI repair failed", e)));
+      // Every fifth minute: finish Stripe bookings that were paid but that no
+      // return or webhook finalized. Shares this trigger (five crons is the limit).
+      if (new Date(controller.scheduledTime).getUTCMinutes() % 5 === 0) {
+        ctx.waitUntil(reconcileStripePendings().catch((e) => console.error("[cron] Stripe reconcile failed", e)));
+      }
       return;
     }
     // Hotel-midnight refresh of Google for Early Bird / Last Minute rates.

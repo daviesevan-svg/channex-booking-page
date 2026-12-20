@@ -17,7 +17,8 @@ import { formatMoney, fromStripeMinor, toStripeMinor } from "./money";
 import { refundBookingCharge } from "./refunds.server";
 import { channexCharges } from "./channex-charges";
 import { sendBookingEmails, sendBookingFailedEmail } from "./email.server";
-import { deletePending, getPending, type PendingBooking } from "./pending-bookings.server";
+import { deletePending, getPending, holdPendingForAsyncPayment, type PendingBooking } from "./pending-bookings.server";
+import { isAwaitingAsyncPayment } from "./stripe-reconcile";
 import { bookingSideEffects } from "./booking-side-effects";
 import { releaseGiftHold, settleGiftHold } from "./vouchers.server";
 import { createRefund, retrieveCheckoutSession, type CheckoutSession } from "./stripe.server";
@@ -606,6 +607,11 @@ export async function finalizeFromStripeSession(ref: string, sessionId: string):
   }
   const payment = paymentFromSession(pending.account, sessionId, session);
   if (!payment) {
+    // A delayed payment method: the session is done, the money isn't yet.
+    // Keep the pending past its 3-hour TTL so the later
+    // async_payment_succeeded (or the reconcile cron) can still finalize it.
+    const awaitingAsync = isAwaitingAsyncPayment(session);
+    if (awaitingAsync) await holdPendingForAsyncPayment(ref, { ...pending, stripeSessionId: sessionId });
     logBookingTrace({
       event: BOOKING_TRACE_EVENTS.finalize,
       reference: ref,
@@ -614,8 +620,8 @@ export async function finalizeFromStripeSession(ref: string, sessionId: string):
       session_id: sessionId,
       payment_id: sessionId,
       pending_found: true,
-      outcome: "error",
-      error: "payment not complete",
+      outcome: awaitingAsync ? "pending_payment" : "error",
+      error: awaitingAsync ? "awaiting delayed payment" : "payment not complete",
       error_kind: "unpaid",
       duration_ms: Date.now() - started,
     });

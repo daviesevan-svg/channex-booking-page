@@ -40,17 +40,85 @@ export interface PendingBooking {
   /** Hosted payment URL (Stripe or Viva). Stashed after the session is created
    *  so a double-submit of the same stay can reuse it instead of minting another. */
   paymentUrl?: string;
+  /** Stripe Checkout Session id, stashed with paymentUrl. Lets the reconcile
+   *  cron look the session up when neither the guest's return nor the webhook
+   *  arrives (see stripe-reconcile.server.ts). */
+  stripeSessionId?: string;
+}
+
+/** KV metadata on a Stripe pending, so the reconcile cron can find what to
+ *  look up from a key list alone, without reading every pending. */
+export interface StripePendingMeta {
+  /** Checkout Session id. */
+  s: string;
+  /** Connected account the session runs on. */
+  a: string;
+  /** Set once the session is complete but its payment method confirms later
+   *  (e.g. Multibanco, SEPA), and the pending has been kept for longer. */
+  async?: 1;
 }
 
 // 3 hours. Must exceed the Checkout Session's expires_at (60 min, set in
 // checkout.tsx) plus webhook/return processing margin, so a completed payment
 // always finds its pending record. NOT 3 seconds — 3 * 3600 = 10,800s.
 const TTL_SECONDS = 3 * 3600;
-const key = (ref: string) => `pending_booking:${ref}`;
+// A Checkout Session can complete with the money still on its way: a delayed
+// payment method (Multibanco, SEPA Debit, bank transfer) settles days later and
+// Stripe then sends checkout.session.async_payment_succeeded. Such a pending is
+// kept this long, and only once its session is known to be complete-but-unpaid,
+// so abandoned checkouts still drop their guest data after 3 hours.
+export const ASYNC_PAYMENT_TTL_SECONDS = 14 * 24 * 3600;
+const PREFIX = "pending_booking:";
+const key = (ref: string) => `${PREFIX}${ref}`;
+
+function stripeMeta(pending: PendingBooking, async?: boolean): StripePendingMeta | undefined {
+  if (!pending.stripeSessionId) return undefined;
+  return { s: pending.stripeSessionId, a: pending.account, ...(async ? { async: 1 as const } : {}) };
+}
 
 export async function stashPending(ref: string, pending: PendingBooking): Promise<void> {
   const kv = getConfigKV();
-  if (kv) await kv.put(key(ref), JSON.stringify(pending), { expirationTtl: TTL_SECONDS });
+  const metadata = stripeMeta(pending);
+  if (kv) await kv.put(key(ref), JSON.stringify(pending), { expirationTtl: TTL_SECONDS, ...(metadata ? { metadata } : {}) });
+}
+
+/** Keep a pending whose Stripe session completed with the payment still to
+ *  settle, so the async_payment_succeeded webhook (or the reconcile cron) can
+ *  still finalize it days later. */
+export async function holdPendingForAsyncPayment(ref: string, pending: PendingBooking): Promise<void> {
+  const kv = getConfigKV();
+  const metadata = stripeMeta(pending, true);
+  if (kv && metadata) {
+    await kv.put(key(ref), JSON.stringify(pending), { expirationTtl: ASYNC_PAYMENT_TTL_SECONDS, metadata });
+  }
+}
+
+/** One Stripe pending as the reconcile cron sees it, from the key list alone. */
+export interface StripePendingEntry {
+  ref: string;
+  sessionId: string;
+  account: string;
+  async: boolean;
+}
+
+/** Stripe pendings that carry a session id, up to `limit`. KV listing is
+ *  eventually consistent (about a minute), which is fine for a backstop. */
+export async function listStripePendings(limit: number): Promise<StripePendingEntry[]> {
+  const kv = getConfigKV();
+  if (!kv) return [];
+  const out: StripePendingEntry[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await kv.list<StripePendingMeta>({ prefix: PREFIX, cursor, limit: 1000 });
+    for (const k of page.keys) {
+      const m = k.metadata;
+      if (!m || typeof m.s !== "string" || typeof m.a !== "string") continue;
+      out.push({ ref: k.name.slice(PREFIX.length), sessionId: m.s, account: m.a, async: m.async === 1 });
+      if (out.length >= limit) return out;
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  return out;
 }
 
 export async function getPending(ref: string): Promise<PendingBooking | null> {
