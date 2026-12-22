@@ -12,7 +12,7 @@ import { brandOf, getPartner, partnerIdForAdminHost, partnerIdForGuestHost } fro
 import { originFor, partnerForCollection } from "~/lib/collection-hosts.server";
 import { queueCollectionEvent } from "~/lib/collection-analytics.server";
 import { getCatalogRooms } from "~/lib/catalog.server";
-import { getConfig } from "~/lib/config.server";
+import { loadMapLibre, MAP_STYLE_URL, minimiseAttribution, whenStyleLoaded } from "~/lib/maplibre-client";
 import {
   DEFAULT_THEME,
   fontPair,
@@ -51,7 +51,7 @@ type PropView = {
   fromPriceNum: number | null; // numeric all-in nightly, for sorting
   soldOut: boolean;
   currency: string;
-  lat: number | null; // real coordinates for the Google map (null when unset)
+  lat: number | null; // real coordinates for the live map (null when unset)
   lng: number | null;
   left: number | null; // pin x %, null when no coordinates — stylized-map fallback only
   top: number | null; // pin y %
@@ -276,7 +276,6 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     occ,
     availableCount,
     lang,
-    mapKey: getConfig().googleMapKey ?? "",
     footerBrand: brandOf(partner).name,
     year: new Date().getUTCFullYear(),
   };
@@ -361,7 +360,6 @@ export default function CollectionPage({ loaderData }: Route.ComponentProps) {
     occ,
     availableCount,
     lang,
-    mapKey,
     footerBrand,
     year,
   } = loaderData;
@@ -684,33 +682,22 @@ export default function CollectionPage({ loaderData }: Route.ComponentProps) {
             className="relative h-[340px] overflow-hidden rounded-panel lg:sticky lg:top-[132px] lg:h-[calc(100vh-160px)]"
             style={{ border: "1px solid #e3d9c9", boxShadow: "0 22px 50px -30px rgba(70,55,35,0.35)", minHeight: 320 }}
           >
-            {mapKey ? (
-              <GoogleCollectionMap
-                mapKey={mapKey}
-                properties={properties}
-                hoveredId={hoveredId}
-                activeId={activeId}
-                setHoveredId={setHoveredId}
-                onPinClick={clickPin}
-                fallback={
-                  <StylizedMap
-                    properties={properties}
-                    hoveredId={hoveredId}
-                    activeId={activeId}
-                    setHoveredId={setHoveredId}
-                    clickPin={clickPin}
-                  />
-                }
-              />
-            ) : (
-              <StylizedMap
-                properties={properties}
-                hoveredId={hoveredId}
-                activeId={activeId}
-                setHoveredId={setHoveredId}
-                clickPin={clickPin}
-              />
-            )}
+            <CollectionMap
+              properties={properties}
+              hoveredId={hoveredId}
+              activeId={activeId}
+              setHoveredId={setHoveredId}
+              onPinClick={clickPin}
+              fallback={
+                <StylizedMap
+                  properties={properties}
+                  hoveredId={hoveredId}
+                  activeId={activeId}
+                  setHoveredId={setHoveredId}
+                  clickPin={clickPin}
+                />
+              }
+            />
 
             {/* chrome — sits above whichever map is shown */}
             <div
@@ -744,7 +731,7 @@ type MapProps = {
   setHoveredId: (id: string | null) => void;
 };
 
-// ---- Stylized fallback map (no API key / Maps failed to load) ------------
+// ---- Stylized fallback map (live map failed to load) --------------------
 // The original hand-drawn canvas: pins positioned by normalized lat/lng.
 function StylizedMap({
   properties,
@@ -799,109 +786,37 @@ function StylizedMap({
   );
 }
 
-// ---- Real Google map -----------------------------------------------------
-// Loads the Maps JS API once (browser only), drops a styled price-pill marker
-// per geocoded property, and keeps hover/active state in sync with the list.
-// Uses classic google.maps.Marker (works with only a JS API key — no Map ID
-// needed, unlike AdvancedMarkerElement). Falls back to the stylized map if the
-// script can't load (offline / bad key / blocked).
-// Google's official inline bootstrap loader. It defines `google.maps.importLibrary`
-// SYNCHRONOUSLY (queuing calls until the API is fetched), which is the only
-// reliable way to know when the constructors are ready. A hand-rolled
-// `<script>` + `onload` does NOT work with the modern loader: at onload time
-// neither the Map/Marker constructors nor even `importLibrary` are attached yet,
-// so `new google.maps.Map()` throws "not a constructor" — which previously made
-// the map silently fall back to the stylized canvas.
-function bootstrapGoogleMaps(params: Record<string, string>) {
-  ((g: any) => {
-    let h: any, a: any, k: any;
-    const p = "The Google Maps JavaScript API",
-      c = "google",
-      l = "importLibrary",
-      q = "__ib__",
-      m = document,
-      b: any = (window as any)[c] || ((window as any)[c] = {});
-    const d = b.maps || (b.maps = {}),
-      r = new Set<string>(),
-      e = new URLSearchParams(),
-      u = () =>
-        h ||
-        (h = new Promise<void>((f, n) => {
-          a = m.createElement("script");
-          e.set("libraries", [...r] + "");
-          for (k in g) e.set(k.replace(/[A-Z]/g, (t: string) => "_" + t[0].toLowerCase()), g[k]);
-          e.set("callback", c + ".maps." + q);
-          a.src = `https://maps.${c}apis.com/maps/api/js?` + e;
-          d[q] = f;
-          a.onerror = () => (h = n(new Error(p + " could not load.")));
-          a.nonce = (m.querySelector("script[nonce]") as HTMLScriptElement | null)?.nonce || "";
-          m.head.append(a);
-        }));
-    d[l]
-      ? console.warn(p + " only loads once. Ignoring:", g)
-      : (d[l] = (f: string, ...n: any[]) => r.add(f) && u().then(() => d[l](f, ...n)));
-  })(params);
+// ---- Live map ------------------------------------------------------------
+// MapLibre on OpenFreeMap tiles (see lib/maplibre-client.ts): one HTML
+// price-pill marker per geocoded property, with hover/active kept in sync with
+// the list. Falls back to the stylized map if the library or the tiles can't
+// load (offline, blocked).
+
+/** Paint a pill for its hover/active state — the same look as StylizedMap's. */
+function stylePill(el: HTMLElement, on: boolean, active: boolean) {
+  el.style.background = on ? "var(--accent)" : "#fffdfa";
+  el.style.color = on ? "#fff" : "var(--color-ink)";
+  el.style.borderColor = on ? "var(--accent)" : "#e3d9c9";
+  el.style.boxShadow = on ? "0 12px 26px -10px rgba(70,55,35,0.6)" : "0 4px 12px -6px rgba(70,55,35,0.4)";
+  el.style.zIndex = active ? "14" : on ? "12" : "3";
+  // The Marker owns the element's `transform` (it positions it), so scale the
+  // inner label instead.
+  const label = el.firstElementChild as HTMLElement | null;
+  if (label) label.style.transform = `scale(${on ? 1.12 : 1})`;
 }
 
-let mapsReadyPromise: Promise<void> | null = null;
-function loadGoogleMaps(key: string): Promise<void> {
-  if (typeof window === "undefined") return Promise.reject(new Error("no window"));
-  if (mapsReadyPromise) return mapsReadyPromise;
-  const g = () => (window as any).google;
-  if (!g()?.maps?.importLibrary) {
-    bootstrapGoogleMaps({ key, v: "weekly" });
-  }
-  // importLibrary resolves only once the constructors are actually available.
-  mapsReadyPromise = Promise.all([
-    g().maps.importLibrary("maps"),
-    g().maps.importLibrary("marker"),
-  ])
-    .then(() => undefined)
-    .catch((e) => {
-      mapsReadyPromise = null; // allow a retry on remount
-      throw e;
-    });
-  return mapsReadyPromise;
-}
-
-function escapeXml(s: string): string {
-  return s.replace(/[<>&'"]/g, (c) =>
-    c === "<" ? "&lt;" : c === ">" ? "&gt;" : c === "&" ? "&amp;" : c === "'" ? "&apos;" : "&quot;",
-  );
-}
-
-// A rounded price-pill as an SVG data-URI, matching the list/pin styling.
-function pinIcon(g: any, label: string, active: boolean, accent: string) {
-  const w = Math.max(46, Math.round(label.length * 8.4) + 24);
-  const h = 30;
-  const bg = active ? accent : "#fffdfa";
-  const fg = active ? "#ffffff" : "var(--color-ink)";
-  const stroke = active ? accent : "#d8ccb8";
-  const svg =
-    `<svg xmlns='http://www.w3.org/2000/svg' width='${w}' height='${h}'>` +
-    `<rect x='1' y='1' rx='15' ry='15' width='${w - 2}' height='${h - 2}' fill='${bg}' stroke='${stroke}' stroke-width='1.5'/>` +
-    `<text x='${w / 2}' y='${h / 2 + 1}' text-anchor='middle' dominant-baseline='middle' font-family='Arial,Helvetica,sans-serif' font-size='13' font-weight='700' fill='${fg}'>${escapeXml(label)}</text>` +
-    `</svg>`;
-  return {
-    url: "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(svg),
-    scaledSize: new g.maps.Size(w, h),
-    anchor: new g.maps.Point(w / 2, h / 2),
-  };
-}
-
-function GoogleCollectionMap({
-  mapKey,
+function CollectionMap({
   properties,
   hoveredId,
   activeId,
   setHoveredId,
   onPinClick,
   fallback,
-}: MapProps & { mapKey: string; onPinClick: (id: string) => void; fallback: React.ReactNode }) {
+}: MapProps & { onPinClick: (id: string) => void; fallback: React.ReactNode }) {
   const elRef = useRef<HTMLDivElement | null>(null);
-  const mapRef = useRef<any>(null);
-  const markersRef = useRef<Map<string, any>>(new Map());
-  const accentRef = useRef<string>("#b45309");
+  const libRef = useRef<typeof import("maplibre-gl") | null>(null);
+  const mapRef = useRef<import("maplibre-gl").Map | null>(null);
+  const markersRef = useRef<Map<string, import("maplibre-gl").Marker>>(new Map());
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -909,82 +824,95 @@ function GoogleCollectionMap({
   // Signature so markers rebuild when coordinates or prices change (date search).
   const sig = geo.map((p) => `${p.urlSeg}:${p.lat}:${p.lng}:${p.fromPrice ?? ""}`).join("|");
 
-  // Init the map once the script is available.
+  // Build the map once the library is available.
   useEffect(() => {
     let cancelled = false;
-    loadGoogleMaps(mapKey)
-      .then(() => {
+    loadMapLibre()
+      .then((maplibregl) => {
         if (cancelled || !elRef.current) return;
-        const g = (window as any).google;
-        accentRef.current =
-          getComputedStyle(elRef.current).getPropertyValue("--accent").trim() || "#b45309";
-        mapRef.current = new g.maps.Map(elRef.current, {
-          mapTypeControl: false,
-          streetViewControl: false,
-          fullscreenControl: false,
-          clickableIcons: false,
-          zoomControl: true,
-          gestureHandling: "greedy",
-          center: { lat: 20, lng: 0 },
-          zoom: 2,
+        libRef.current = maplibregl;
+        const map = new maplibregl.Map({
+          container: elRef.current,
+          style: MAP_STYLE_URL,
+          center: [0, 20],
+          zoom: 1,
+          attributionControl: { compact: true },
         });
+        minimiseAttribution(map);
+        map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
+        mapRef.current = map;
         setReady(true);
+        whenStyleLoaded(map).catch(() => {
+          if (cancelled) return; // already removed by the cleanup below
+          map.remove();
+          mapRef.current = null;
+          setFailed(true);
+        });
       })
       .catch(() => {
         if (!cancelled) setFailed(true);
       });
     return () => {
       cancelled = true;
+      mapRef.current?.remove();
+      mapRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mapKey]);
+  }, []);
 
   // (Re)build markers when the map is ready or the property data changes.
   useEffect(() => {
-    if (!ready || !mapRef.current) return;
-    const g = (window as any).google;
-    markersRef.current.forEach((m) => m.setMap(null));
+    const map = mapRef.current;
+    const maplibregl = libRef.current;
+    if (!ready || !map || !maplibregl) return;
+    markersRef.current.forEach((m) => m.remove());
     markersRef.current.clear();
-    const bounds = new g.maps.LatLngBounds();
+    const bounds = new maplibregl.LngLatBounds();
     geo.forEach((p) => {
-      const pos = { lat: p.lat as number, lng: p.lng as number };
-      const m = new g.maps.Marker({
-        position: pos,
-        map: mapRef.current,
-        title: p.name,
-        icon: pinIcon(g, p.fromPrice ?? p.name, false, accentRef.current),
+      const pos: [number, number] = [p.lng as number, p.lat as number];
+      const el = document.createElement("div");
+      el.className = "cursor-pointer rounded-full border-[1.5px] text-caption font-bold";
+      el.title = p.name;
+      const label = document.createElement("div");
+      label.className = "whitespace-nowrap px-3 py-[7px] transition-transform";
+      label.textContent = p.fromPrice ?? p.name;
+      el.appendChild(label);
+      // MapLibre's stylesheet sets its own font on the map container.
+      el.style.fontFamily = "var(--font-sans)";
+      stylePill(el, false, false);
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        onPinClick(p.urlSeg);
       });
-      m.addListener("click", () => onPinClick(p.urlSeg));
-      m.addListener("mouseover", () => setHoveredId(p.urlSeg));
-      m.addListener("mouseout", () => setHoveredId(null));
-      markersRef.current.set(p.urlSeg, m);
+      el.addEventListener("mouseenter", () => setHoveredId(p.urlSeg));
+      el.addEventListener("mouseleave", () => setHoveredId(null));
+      markersRef.current.set(p.urlSeg, new maplibregl.Marker({ element: el }).setLngLat(pos).addTo(map));
       bounds.extend(pos);
     });
     if (geo.length === 1) {
-      mapRef.current.setCenter(bounds.getCenter());
-      mapRef.current.setZoom(14);
+      map.jumpTo({ center: bounds.getCenter(), zoom: 14 });
     } else if (geo.length > 1) {
-      mapRef.current.fitBounds(bounds, 64);
+      map.fitBounds(bounds, { padding: 64, animate: false, maxZoom: 15 });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, sig]);
 
-  // Reflect hover/active by swapping the pill icon + raising the z-index.
+  // Reflect hover/active on the pills.
   useEffect(() => {
     if (!ready) return;
-    const g = (window as any).google;
     markersRef.current.forEach((m, id) => {
-      const p = geo.find((x) => x.urlSeg === id);
-      if (!p) return;
-      const on = hoveredId === id || activeId === id;
-      m.setIcon(pinIcon(g, p.fromPrice ?? p.name, on, accentRef.current));
-      m.setZIndex(activeId === id ? 1000 : on ? 500 : 1);
+      stylePill(m.getElement(), hoveredId === id || activeId === id, activeId === id);
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hoveredId, activeId, ready]);
+  }, [hoveredId, activeId, ready, sig]);
 
   if (failed) return <>{fallback}</>;
-  return <div ref={elRef} className="absolute inset-0" style={{ background: "#e7e3d7" }} />;
+  // Two divs on purpose: MapLibre's (unlayered) stylesheet sets position:relative
+  // on its container, which beats Tailwind's `absolute` and collapses it to 0px.
+  // `isolate` keeps the pills' z-indexes from climbing over the calendar.
+  return (
+    <div className="absolute inset-0 isolate" style={{ background: "#e7e3d7" }}>
+      <div ref={elRef} className="h-full w-full" />
+    </div>
+  );
 }
 
 // Thin wrapper around useDateRange that also tracks the popover open state, so

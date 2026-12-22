@@ -1,20 +1,15 @@
 // Location section with a click-to-load map.
 //
-// A Google Maps JS load is billed per map, so a map that draws itself on page
-// view charges us for every visitor including the ones who never look at it.
-// This shows a GENERIC drawn map — inline SVG, not a Static Maps image of the
-// real location, which would be billable too — and only fetches Google when
-// someone actually asks for it.
-//
-// Most guests just want the address and directions, and both of those are free:
-// the address is already in our own data, and a maps.google.com directions link
-// is an ordinary hyperlink.
+// The live map is MapLibre on OpenFreeMap tiles (no key, no bill — see
+// lib/maplibre-client.ts). It still waits for a click: the library is 274 KB
+// gzipped and most guests only want the address and the directions link, so a GENERIC
+// drawn map stands in until someone asks for the real one.
 
 import { useState } from "react";
 
 import { RichText } from "~/components/rich-text";
 import { SectionH2 } from "~/components/sections";
-import { loadGoogleMaps } from "~/lib/google-maps-client";
+import { loadMapLibre, MAP_STYLE_URL, minimiseAttribution, whenStyleLoaded } from "~/lib/maplibre-client";
 import type { Translator } from "~/lib/i18n";
 import { useSlots } from "~/components/site-style";
 import { cx } from "~/lib/site-style";
@@ -74,7 +69,6 @@ export function MapSection({
   lat,
   lng,
   zoom,
-  mapKey,
   hotelName,
   tr,
 }: {
@@ -84,8 +78,6 @@ export function MapSection({
   lat: number;
   lng: number;
   zoom: number;
-  /** Empty when no key is configured — then there's nothing to click through to. */
-  mapKey: string;
   hotelName: string;
   tr: Translator;
 }) {
@@ -126,7 +118,6 @@ export function MapSection({
             lat={lat}
             lng={lng}
             zoom={zoom}
-            mapKey={mapKey}
             hotelName={hotelName}
             onFail={() => setFailed(true)}
           />
@@ -134,7 +125,7 @@ export function MapSection({
           <>
             <MapPlaceholder />
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5">
-              {mapKey && !failed && (
+              {!failed && (
                 <button
                   type="button"
                   onClick={() => setShow(true)}
@@ -153,9 +144,8 @@ export function MapSection({
         )}
       </div>
 
-      {/* Outside the branch on purpose. Opening the map used to remove this, and
-          a key that Google rejects leaves a blank grey box — so the one link
-          that always works has to survive both. It costs nothing either way. */}
+      {/* Outside the branch on purpose: the one link that always works has to
+          survive both an open map and one whose tiles failed to load. */}
       <a
         href={directionsUrl}
         target="_blank"
@@ -172,14 +162,12 @@ function LiveMap({
   lat,
   lng,
   zoom,
-  mapKey,
   hotelName,
   onFail,
 }: {
   lat: number;
   lng: number;
   zoom: number;
-  mapKey: string;
   hotelName: string;
   onFail: () => void;
 }) {
@@ -188,31 +176,35 @@ function LiveMap({
   const attach = (el: HTMLDivElement | null) => {
     if (!el || el.dataset.mapReady === "1") return;
     el.dataset.mapReady = "1";
-    // Google resolves importLibrary even when the key is rejected, then renders
-    // nothing — this global is the only signal that it failed. Without it a bad
-    // or referrer-blocked key shows a blank grey box for ever.
-    (window as unknown as { gm_authFailure?: () => void }).gm_authFailure = () => {
+    const fail = () => {
       delete el.dataset.mapReady;
       onFail();
     };
-    loadGoogleMaps(mapKey)
-      .then(() => {
-        const g = (window as unknown as { google: any }).google;
-        const map = new g.maps.Map(el, {
-          center: { lat, lng },
+    loadMapLibre()
+      .then((maplibregl) => {
+        const map = new maplibregl.Map({
+          container: el,
+          style: MAP_STYLE_URL,
+          center: [lng, lat],
           zoom,
-          mapTypeControl: false,
-          streetViewControl: false,
-          fullscreenControl: false,
-          clickableIcons: false,
-          gestureHandling: "cooperative",
+          // Two fingers / ctrl+scroll to move, so the page still scrolls past it.
+          cooperativeGestures: true,
+          attributionControl: { compact: true },
         });
-        new g.maps.Marker({ position: { lat, lng }, map, title: hotelName });
+        minimiseAttribution(map);
+        map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+        const accent = getComputedStyle(el).getPropertyValue("--accent").trim() || "#b45309";
+        new maplibregl.Marker({ color: accent })
+          .setLngLat([lng, lat])
+          .addTo(map)
+          .getElement()
+          .setAttribute("title", hotelName);
+        whenStyleLoaded(map).catch(() => {
+          map.remove();
+          fail();
+        });
       })
-      .catch(() => {
-        delete el.dataset.mapReady;
-        onFail();
-      });
+      .catch(fail);
   };
   return <div ref={attach} className="h-full w-full" />;
 }

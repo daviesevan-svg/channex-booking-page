@@ -30,8 +30,6 @@ export interface SectionRoom {
 export interface SectionMap {
   lat: number;
   lng: number;
-  /** Empty when no Maps key is configured — then there's nothing to click. */
-  mapKey: string;
   address?: string;
 }
 

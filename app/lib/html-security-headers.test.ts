@@ -74,6 +74,9 @@ describe("htmlSecurityHeaders", () => {
     const csp = cspMap("/hotel");
     expect(csp["script-src"]).toContain("'unsafe-inline'");
     expect(csp["script-src"]).toContain("https://maps.googleapis.com");
+    // Guest maps: MapLibre fetches its style/tiles here and runs blob: workers.
+    expect(csp["connect-src"]).toContain("https://tiles.openfreemap.org");
+    expect(csp["worker-src"]).toContain("blob:");
     expect(csp["script-src"]).not.toContain("js.stripe.com");
     expect(csp["img-src"]).toContain("https:");
     expect(csp["frame-src"]).toBe("'self'");

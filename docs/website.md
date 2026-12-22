@@ -316,26 +316,24 @@ The form hides itself when there is no `hostNotifyEmail` / `emailReplyTo` /
 contact email to deliver to — the same choice the action makes, so it can't
 show a thank-you for a message that went nowhere.
 
-### The map section and Google billing
+### The map section
 
-A Maps JS load is billed per map, so a map that draws itself on page view
-charges for every visitor — including everyone who never looks at it. The
-section instead shows a **generic drawn map** (inline SVG; a Static Maps image
-of the real location would be billable too) with a "Show map" button, and only
-fetches Google on the click.
+Guest maps (this section and the collection page) are MapLibre GL drawing
+OpenFreeMap's "Bright" style. There is no API key, so nothing has to be
+registered per partner host or custom domain, and no per-load bill. The style
+URL lives in `app/lib/maplibre-client.ts`; its host must be in `connect-src`
+(`app/lib/html-security-headers.ts`).
 
-The address and a `maps.google.com/maps/dir` directions link are always shown
-and cost nothing, which is what most guests actually want — so the click, and
-the charge, is the exception rather than the default.
+The library is about 274 KB gzipped, so the section still shows a **generic
+drawn map** (inline SVG) with a "Show map" button and only loads the real one on
+the click. The address and a Google Maps directions link are always shown.
 
-Two failure modes, both handled, because they're different:
-- A key that Google never answers for **hangs** — `importLibrary` and `onerror`
-  both stay pending. `loadGoogleMaps` races a 10s timeout.
-- A key Google **rejects** resolves normally and then renders nothing. The only
-  signal is the `gm_authFailure` global.
+If the library can't load, or the style hasn't arrived within 15s
+(`whenStyleLoaded`), the section says the map is unavailable and the collection
+page falls back to its drawn map.
 
-Either way the section falls back to the placeholder with a plain message, and
-the directions link is rendered outside that branch so it survives both.
+Google Maps JS is still used in one place: the address lookup in
+`/admin/property`.
 
 ### Footer
 
