@@ -334,7 +334,11 @@ page falls back to its drawn map.
 
 On the collection map, pins that would collide merge into a numbered cluster
 (click to zoom in, or to pick from a list when they share an address), and a
-name with no room becomes a dot that opens on hover. The rules are in
+name with no room becomes a dot that opens on hover. Once dates are set, a
+cluster shows its lowest price ("6 from €95") and pins merge until every price
+fits. Pin prices are whole amounts, rounded up (`formatMoneyWhole`). Sold-out
+properties are small grey dots and never count towards a cluster. If a cluster
+mixes currencies it shows only its number. The rules are in
 `app/lib/map-declutter.ts`; `app/components/collection-map.tsx` draws them.
 
 Google Maps JS is still used in one place: the address lookup in
