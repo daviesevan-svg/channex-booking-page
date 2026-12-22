@@ -39,8 +39,12 @@
 //    inline @font-face block, JSON-adjacent inline tags, and React `style={{}}`.
 //    A nonce would be tighter but would have to thread through every inline
 //    emission; that is a follow-up, not this change.
-//  * maps.googleapis.com / maps.gstatic.com / *.googleapis.com — click-to-load
-//    Maps JS (guest location section, collection map, admin geocode).
+//  * maps.googleapis.com / maps.gstatic.com / *.googleapis.com — Google Maps JS
+//    for the admin address geocoder only.
+//  * tiles.openfreemap.org (connect-src) — the guest maps' vector style, tiles,
+//    sprites and glyphs (MapLibre fetches them all; see lib/maplibre-client.ts).
+//    MapLibre's own code is bundled and served from 'self'; its web workers
+//    run from blob: (worker-src).
 //  * googletagmanager.com + the GA4 / Google Ads endpoints — a property's own
 //    measurement tags. PERMITTED here for every property, LOADED only for one
 //    that configured them and only after the guest consents (see
@@ -54,7 +58,7 @@
 //    Google for a font is the exposure that self-hosting exists to remove, and
 //    here CSP is exactly what keeps it that way.)
 //  * img-src https: — hotel-supplied photos, partner favicons, booking.com
-//    import URLs, and Maps tiles (khms*, streetview, gstatic).
+//    import URLs.
 //  * form-action Stripe + Viva hosts — Chrome applies form-action to the
 //    *redirect* after a form POST. Checkout and Connect OAuth POST to us,
 //    then 302 to checkout.stripe.com / connect.stripe.com /
@@ -102,7 +106,7 @@ export function documentContentSecurityPolicy(pathname: string, partner: Partner
     "style-src 'self' 'unsafe-inline' https://maps.googleapis.com https://maps.gstatic.com",
     "font-src 'self' data:",
     "img-src 'self' data: blob: https:",
-    "connect-src 'self' https://maps.googleapis.com https://maps.gstatic.com https://*.googleapis.com https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com https://www.google.com https://googleads.g.doubleclick.net https://pagead2.googlesyndication.com https://www.googleadservices.com",
+    "connect-src 'self' https://tiles.openfreemap.org https://maps.googleapis.com https://maps.gstatic.com https://*.googleapis.com https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com https://www.google.com https://googleads.g.doubleclick.net https://pagead2.googlesyndication.com https://www.googleadservices.com",
     "worker-src 'self' blob:",
     // Design/widget preview iframes. Email preview uses srcdoc.
     `frame-src 'self'${frames ? ` ${frames}` : ""}`,

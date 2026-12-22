@@ -10,7 +10,6 @@
 
 import { formatAddress } from "./address";
 import { getRooms, localizeRoom } from "./catalog.server";
-import { getConfig } from "./config.server";
 import { normalizeFacilities } from "./content";
 import { todayISODate } from "./dates";
 import { getGalleryFor } from "./gallery.server";
@@ -101,7 +100,7 @@ export async function loadSectionData(
     reviews,
     hasVouchers,
     map: wantsMap
-      ? { lat, lng, mapKey: getConfig().googleMapKey ?? "", address: fullAddress || undefined }
+      ? { lat, lng, address: fullAddress || undefined }
       : null,
     contact: {
       address: fullAddress || undefined,

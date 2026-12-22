@@ -137,7 +137,6 @@ export function SectionList({
                 lat={data.map.lat}
                 lng={data.map.lng}
                 zoom={numberSetting(section, "zoom", 15)}
-                mapKey={data.map.mapKey}
                 hotelName={hotelName}
                 tr={tr}
               />
