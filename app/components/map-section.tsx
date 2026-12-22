@@ -9,7 +9,7 @@ import { useState } from "react";
 
 import { RichText } from "~/components/rich-text";
 import { SectionH2 } from "~/components/sections";
-import { loadMapLibre, MAP_STYLE_URL, whenStyleLoaded } from "~/lib/maplibre-client";
+import { loadMapLibre, MAP_STYLE_URL, minimiseAttribution, whenStyleLoaded } from "~/lib/maplibre-client";
 import type { Translator } from "~/lib/i18n";
 import { useSlots } from "~/components/site-style";
 import { cx } from "~/lib/site-style";
@@ -191,6 +191,7 @@ function LiveMap({
           cooperativeGestures: true,
           attributionControl: { compact: true },
         });
+        minimiseAttribution(map);
         map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
         const accent = getComputedStyle(el).getPropertyValue("--accent").trim() || "#b45309";
         new maplibregl.Marker({ color: accent })

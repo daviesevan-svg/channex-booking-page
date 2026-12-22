@@ -51,3 +51,20 @@ export function whenStyleLoaded(map: MapLibre.Map, ms = 15000): Promise<void> {
     });
   });
 }
+
+/**
+ * Minimise the map credit to its (i) button five seconds after the map is drawn.
+ * It must not START minimised: OpenStreetMap's attribution guidelines require it
+ * to be seen without interaction, and allow collapsing after five seconds as long
+ * as the button stays. (MapLibre itself already collapses it on a drag.)
+ */
+export function minimiseAttribution(map: MapLibre.Map): void {
+  map.once("load", () => {
+    setTimeout(() => {
+      map
+        .getContainer()
+        .querySelector(".maplibregl-ctrl-attrib")
+        ?.classList.remove("maplibregl-compact-show");
+    }, 5000);
+  });
+}

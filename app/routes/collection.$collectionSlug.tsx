@@ -12,7 +12,7 @@ import { brandOf, getPartner, partnerIdForAdminHost, partnerIdForGuestHost } fro
 import { originFor, partnerForCollection } from "~/lib/collection-hosts.server";
 import { queueCollectionEvent } from "~/lib/collection-analytics.server";
 import { getCatalogRooms } from "~/lib/catalog.server";
-import { loadMapLibre, MAP_STYLE_URL, whenStyleLoaded } from "~/lib/maplibre-client";
+import { loadMapLibre, MAP_STYLE_URL, minimiseAttribution, whenStyleLoaded } from "~/lib/maplibre-client";
 import {
   DEFAULT_THEME,
   fontPair,
@@ -838,6 +838,7 @@ function CollectionMap({
           zoom: 1,
           attributionControl: { compact: true },
         });
+        minimiseAttribution(map);
         map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
         mapRef.current = map;
         setReady(true);
