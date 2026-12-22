@@ -1,10 +1,11 @@
 import { differenceInCalendarDays, parseISO } from "date-fns";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { redirect, useNavigate, useParams, useSearchParams } from "react-router";
 
 import type { Route } from "./+types/collection.$collectionSlug";
 import { FontFaces } from "~/components/font-faces";
 import { CalendarPopover } from "~/components/calendar-popover";
+import { CollectionMap } from "~/components/collection-map";
 import { GuestSelector } from "~/components/guest-selector";
 import { accentColors } from "~/lib/accessible-accent";
 import { getCollectionBySlug } from "~/lib/collections.server";
@@ -12,7 +13,6 @@ import { brandOf, getPartner, partnerIdForAdminHost, partnerIdForGuestHost } fro
 import { originFor, partnerForCollection } from "~/lib/collection-hosts.server";
 import { queueCollectionEvent } from "~/lib/collection-analytics.server";
 import { getCatalogRooms } from "~/lib/catalog.server";
-import { loadMapLibre, MAP_STYLE_URL, minimiseAttribution, whenStyleLoaded } from "~/lib/maplibre-client";
 import {
   DEFAULT_THEME,
   fontPair,
@@ -783,135 +783,6 @@ function StylizedMap({
         );
       })}
     </>
-  );
-}
-
-// ---- Live map ------------------------------------------------------------
-// MapLibre on OpenFreeMap tiles (see lib/maplibre-client.ts): one HTML
-// price-pill marker per geocoded property, with hover/active kept in sync with
-// the list. Falls back to the stylized map if the library or the tiles can't
-// load (offline, blocked).
-
-/** Paint a pill for its hover/active state — the same look as StylizedMap's. */
-function stylePill(el: HTMLElement, on: boolean, active: boolean) {
-  el.style.background = on ? "var(--accent)" : "#fffdfa";
-  el.style.color = on ? "#fff" : "var(--color-ink)";
-  el.style.borderColor = on ? "var(--accent)" : "#e3d9c9";
-  el.style.boxShadow = on ? "0 12px 26px -10px rgba(70,55,35,0.6)" : "0 4px 12px -6px rgba(70,55,35,0.4)";
-  el.style.zIndex = active ? "14" : on ? "12" : "3";
-  // The Marker owns the element's `transform` (it positions it), so scale the
-  // inner label instead.
-  const label = el.firstElementChild as HTMLElement | null;
-  if (label) label.style.transform = `scale(${on ? 1.12 : 1})`;
-}
-
-function CollectionMap({
-  properties,
-  hoveredId,
-  activeId,
-  setHoveredId,
-  onPinClick,
-  fallback,
-}: MapProps & { onPinClick: (id: string) => void; fallback: React.ReactNode }) {
-  const elRef = useRef<HTMLDivElement | null>(null);
-  const libRef = useRef<typeof import("maplibre-gl") | null>(null);
-  const mapRef = useRef<import("maplibre-gl").Map | null>(null);
-  const markersRef = useRef<Map<string, import("maplibre-gl").Marker>>(new Map());
-  const [ready, setReady] = useState(false);
-  const [failed, setFailed] = useState(false);
-
-  const geo = properties.filter((p) => p.lat != null && p.lng != null);
-  // Signature so markers rebuild when coordinates or prices change (date search).
-  const sig = geo.map((p) => `${p.urlSeg}:${p.lat}:${p.lng}:${p.fromPrice ?? ""}`).join("|");
-
-  // Build the map once the library is available.
-  useEffect(() => {
-    let cancelled = false;
-    loadMapLibre()
-      .then((maplibregl) => {
-        if (cancelled || !elRef.current) return;
-        libRef.current = maplibregl;
-        const map = new maplibregl.Map({
-          container: elRef.current,
-          style: MAP_STYLE_URL,
-          center: [0, 20],
-          zoom: 1,
-          attributionControl: { compact: true },
-        });
-        minimiseAttribution(map);
-        map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
-        mapRef.current = map;
-        setReady(true);
-        whenStyleLoaded(map).catch(() => {
-          if (cancelled) return; // already removed by the cleanup below
-          map.remove();
-          mapRef.current = null;
-          setFailed(true);
-        });
-      })
-      .catch(() => {
-        if (!cancelled) setFailed(true);
-      });
-    return () => {
-      cancelled = true;
-      mapRef.current?.remove();
-      mapRef.current = null;
-    };
-  }, []);
-
-  // (Re)build markers when the map is ready or the property data changes.
-  useEffect(() => {
-    const map = mapRef.current;
-    const maplibregl = libRef.current;
-    if (!ready || !map || !maplibregl) return;
-    markersRef.current.forEach((m) => m.remove());
-    markersRef.current.clear();
-    const bounds = new maplibregl.LngLatBounds();
-    geo.forEach((p) => {
-      const pos: [number, number] = [p.lng as number, p.lat as number];
-      const el = document.createElement("div");
-      el.className = "cursor-pointer rounded-full border-[1.5px] text-caption font-bold";
-      el.title = p.name;
-      const label = document.createElement("div");
-      label.className = "whitespace-nowrap px-3 py-[7px] transition-transform";
-      label.textContent = p.fromPrice ?? p.name;
-      el.appendChild(label);
-      // MapLibre's stylesheet sets its own font on the map container.
-      el.style.fontFamily = "var(--font-sans)";
-      stylePill(el, false, false);
-      el.addEventListener("click", (e) => {
-        e.stopPropagation();
-        onPinClick(p.urlSeg);
-      });
-      el.addEventListener("mouseenter", () => setHoveredId(p.urlSeg));
-      el.addEventListener("mouseleave", () => setHoveredId(null));
-      markersRef.current.set(p.urlSeg, new maplibregl.Marker({ element: el }).setLngLat(pos).addTo(map));
-      bounds.extend(pos);
-    });
-    if (geo.length === 1) {
-      map.jumpTo({ center: bounds.getCenter(), zoom: 14 });
-    } else if (geo.length > 1) {
-      map.fitBounds(bounds, { padding: 64, animate: false, maxZoom: 15 });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, sig]);
-
-  // Reflect hover/active on the pills.
-  useEffect(() => {
-    if (!ready) return;
-    markersRef.current.forEach((m, id) => {
-      stylePill(m.getElement(), hoveredId === id || activeId === id, activeId === id);
-    });
-  }, [hoveredId, activeId, ready, sig]);
-
-  if (failed) return <>{fallback}</>;
-  // Two divs on purpose: MapLibre's (unlayered) stylesheet sets position:relative
-  // on its container, which beats Tailwind's `absolute` and collapses it to 0px.
-  // `isolate` keeps the pills' z-indexes from climbing over the calendar.
-  return (
-    <div className="absolute inset-0 isolate" style={{ background: "#e7e3d7" }}>
-      <div ref={elRef} className="h-full w-full" />
-    </div>
   );
 }
 

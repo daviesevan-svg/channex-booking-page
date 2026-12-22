@@ -332,6 +332,11 @@ If the library can't load, or the style hasn't arrived within 15s
 (`whenStyleLoaded`), the section says the map is unavailable and the collection
 page falls back to its drawn map.
 
+On the collection map, pins that would collide merge into a numbered cluster
+(click to zoom in, or to pick from a list when they share an address), and a
+name with no room becomes a dot that opens on hover. The rules are in
+`app/lib/map-declutter.ts`; `app/components/collection-map.tsx` draws them.
+
 Google Maps JS is still used in one place: the address lookup in
 `/admin/property`.
 
