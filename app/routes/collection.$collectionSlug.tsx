@@ -19,7 +19,7 @@ import {
   langFromRequest,
 } from "~/lib/content";
 import { makeTranslator } from "~/lib/i18n";
-import { formatMoney } from "~/lib/money";
+import { formatMoney, formatMoneyWhole } from "~/lib/money";
 import { truncate } from "~/lib/page-meta";
 import {
   childrenAgeParam,
@@ -48,6 +48,7 @@ type PropView = {
   photo: string | null;
   chips: string[];
   fromPrice: string | null;
+  mapPrice: string | null; // fromPrice in whole units, for the map's pins
   fromPriceNum: number | null; // numeric all-in nightly, for sorting
   soldOut: boolean;
   currency: string;
@@ -125,6 +126,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
       let photo: string | null = settings.coverImage || null;
       let chips: string[] = [];
       let fromPrice: string | null = null;
+      let mapPrice: string | null = null;
       let fromPriceNum: number | null = null;
       let soldOut = false;
 
@@ -177,6 +179,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
             ...(cheapestRoom.facilities ?? []),
           ].slice(0, 3);
           fromPrice = formatMoney(cheapest, currency, lang);
+          mapPrice = formatMoneyWhole(cheapest, currency, lang);
           fromPriceNum = cheapest;
         }
       }
@@ -198,6 +201,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
           photo,
           chips,
           fromPrice,
+          mapPrice,
           fromPriceNum,
           soldOut,
           currency,
@@ -688,6 +692,8 @@ export default function CollectionPage({ loaderData }: Route.ComponentProps) {
               activeId={activeId}
               setHoveredId={setHoveredId}
               onPinClick={clickPin}
+              fromLabel={tr.t("from")}
+              soldOutLabel={tr.t("soldOutDates")}
               fallback={
                 <StylizedMap
                   properties={properties}

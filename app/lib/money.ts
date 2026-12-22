@@ -57,6 +57,16 @@ export function formatMoney(amount: string | number, currency = "USD", lang = "e
   return before + number + after;
 }
 
+/** A price without its minor units, for tight spots like map pins: "DKK 749" for
+ *  748.75. Rounded UP, so a "from" price is never lower than the real one. */
+export function formatMoneyWhole(amount: number, currency = "USD", lang = "en"): string {
+  const digits = displayFractionDigits(currency);
+  // Round to the displayed precision first: 615.0000001 is 615, not 616.
+  const whole = Math.ceil(Number(amount.toFixed(digits)));
+  const { before, number, after } = formatMoneyParts(whole, currency, lang);
+  return before + (digits > 0 ? number.replace(/[.,]\d+$/, "") : number) + after;
+}
+
 /** The pieces of a formatted price, split around the number.
  *
  * Google's price-accuracy crawler reads the total out of an

@@ -1,12 +1,14 @@
 // The collection page's live map: MapLibre on OpenFreeMap tiles (see
 // lib/maplibre-client.ts). Properties that would print over each other are
 // grouped into numbered clusters or shrunk to dots — lib/map-declutter.ts
-// decides, this draws it and keeps hover/active in sync with the list.
+// decides, this draws it and keeps hover/active in sync with the list. Once
+// dates are set, clusters carry their lowest price and count only what can be
+// booked; sold-out properties are small grey dots.
 // Falls back to `fallback` if the library or the tiles can't load.
 
 import { useEffect, useRef, useState } from "react";
 
-import { declutter, separatesAtZoom, type Box, type MapItem, type MergeBox } from "~/lib/map-declutter";
+import { declutter, edgeShift, separatesAtZoom, type Box, type MapItem, type MergeBox } from "~/lib/map-declutter";
 import { loadMapLibre, MAP_STYLE_URL, minimiseAttribution, whenStyleLoaded } from "~/lib/maplibre-client";
 
 type MapLibreModule = typeof import("maplibre-gl");
@@ -20,6 +22,11 @@ export interface CollectionMapProperty {
   lat: number | null;
   lng: number | null;
   fromPrice: string | null;
+  /** `fromPrice` in whole units, short enough for a pin. */
+  mapPrice: string | null;
+  fromPriceNum: number | null;
+  currency: string;
+  soldOut: boolean;
 }
 
 const MAX_CLUSTER_ZOOM = 16;
@@ -30,8 +37,9 @@ type Drawn = {
   marker: Marker;
   ids: string[];
   cluster: boolean;
+  soldOut: boolean;
   labelled: boolean;
-  /** Sideways nudge (px) that keeps a name opened from a dot inside the map. */
+  /** Sideways nudge (px) that keeps the label inside the map. */
   shift: number;
 };
 
@@ -42,18 +50,22 @@ function paint(d: Drawn, hoveredId: string | null, activeId: string | null) {
   const active = activeId != null && d.ids.includes(activeId);
   const on = active || (hoveredId != null && d.ids.includes(hoveredId));
   const root = d.marker.getElement();
-  root.style.zIndex = active ? "14" : on ? "12" : d.cluster ? "4" : "3";
-  const [face, dot] = Array.from(root.children) as HTMLElement[];
+  root.style.zIndex = active ? "14" : on ? "12" : d.soldOut ? "2" : d.cluster ? "4" : "3";
+  // The label, and what stands in for it when there is no room: a dot, or a
+  // bubble with just the count.
+  const [label, compact] = Array.from(root.children) as HTMLElement[];
   // A dot opens into its full label while it is hovered or selected.
-  const showFace = d.cluster || d.labelled || on;
-  face.style.display = showFace ? "" : "none";
-  if (dot) dot.style.display = showFace ? "none" : "";
-  face.style.background = on ? "var(--accent)" : "#fffdfa";
+  const showLabel = d.labelled || (on && !d.cluster);
+  label.style.display = showLabel ? "" : "none";
+  compact.style.display = showLabel ? "none" : "";
+  const face = d.cluster && !showLabel ? compact : label;
+  const onColor = d.soldOut ? "var(--color-secondary)" : "var(--accent)";
+  face.style.background = on ? onColor : "#fffdfa";
   face.style.color = on ? "var(--on-accent, #fff)" : "var(--color-ink)";
-  face.style.borderColor = on || d.cluster ? "var(--accent)" : "#e3d9c9";
+  face.style.borderColor = on ? onColor : d.cluster ? "var(--accent)" : "#e3d9c9";
   face.style.boxShadow = on ? "0 12px 26px -10px rgba(70,55,35,0.6)" : "0 4px 12px -6px rgba(70,55,35,0.4)";
   // The Marker owns the root's `transform` (it positions it), so scale the face.
-  face.style.transform = `translateX(${d.shift}px) scale(${on ? 1.12 : 1})`;
+  face.style.transform = `translateX(${showLabel ? d.shift : 0}px) scale(${on ? 1.12 : 1})`;
 }
 
 function markerButton(label: string): HTMLButtonElement {
@@ -73,6 +85,8 @@ export function CollectionMap({
   activeId,
   setHoveredId,
   onPinClick,
+  fromLabel,
+  soldOutLabel,
   fallback,
 }: {
   properties: CollectionMapProperty[];
@@ -80,6 +94,10 @@ export function CollectionMap({
   activeId: string | null;
   setHoveredId: (id: string | null) => void;
   onPinClick: (id: string) => void;
+  /** Translated "from", as in "from €95". */
+  fromLabel: string;
+  /** Translated "Sold out for these dates". */
+  soldOutLabel: string;
   fallback: React.ReactNode;
 }) {
   const elRef = useRef<HTMLDivElement | null>(null);
@@ -96,7 +114,7 @@ export function CollectionMap({
 
   const geo = properties.filter((p) => p.lat != null && p.lng != null);
   // Signature so markers rebuild when coordinates or prices change (date search).
-  const sig = geo.map((p) => `${p.urlSeg}:${p.lat}:${p.lng}:${p.fromPrice ?? ""}`).join("|");
+  const sig = geo.map((p) => `${p.urlSeg}:${p.lat}:${p.lng}:${p.fromPrice ?? ""}:${p.soldOut}`).join("|");
 
   // Build the map once the library is available.
   useEffect(() => {
@@ -144,18 +162,61 @@ export function CollectionMap({
     const drawn = drawnRef.current;
     let popup: Popup | null = null;
 
-    // A price must stay readable, so priced pins merge sooner instead of
-    // shrinking to a dot; names are too long for that to be useful.
-    const merge: MergeBox = geo.some((p) => p.fromPrice) ? { dx: 68, dy: 38 } : { dx: 40, dy: 40 };
+    const open = geo.filter((p) => !p.soldOut);
+    const soldOut = geo.filter((p) => p.soldOut);
+    const priced = open.some((p) => p.mapPrice);
 
-    // Hidden copies of the labels, to know how much room each one needs.
-    const probes = geo.map((p) => {
-      const probe = document.createElement("span");
-      probe.className = `${LABEL_CLASS} w-max`;
-      probe.textContent = p.fromPrice ?? p.name;
-      return probe;
-    });
-    measure.replaceChildren(...probes);
+    /** The cheapest member, or null when prices can't be compared: a collection
+     *  may mix currencies. */
+    const cheapest = (ids: string[]): CollectionMapProperty | null => {
+      const members = ids.map((id) => byId.get(id)!).filter((p) => p.mapPrice && p.fromPriceNum != null);
+      if (!members.length || members.some((p) => p.currency !== members[0].currency)) return null;
+      return members.reduce((a, b) => (b.fromPriceNum! < a.fromPriceNum! ? b : a));
+    };
+
+    const pinLabel = (p: CollectionMapProperty) => {
+      const el = document.createElement("span");
+      el.className = LABEL_CLASS;
+      el.textContent = p.mapPrice ?? p.name;
+      return el;
+    };
+    /** "(6) from €95" */
+    const clusterLabel = (count: number, price: string) => {
+      const el = document.createElement("span");
+      el.className =
+        "flex items-center gap-1.5 whitespace-nowrap rounded-full border-[1.5px] py-1 pl-1 pr-3 text-caption font-bold transition-transform";
+      const badge = document.createElement("span");
+      badge.className = "flex h-6 min-w-6 items-center justify-center rounded-full bg-accent px-1.5 text-on-accent";
+      badge.textContent = String(count);
+      const from = document.createElement("span");
+      from.className = "font-medium";
+      from.textContent = fromLabel;
+      const amount = document.createElement("span");
+      amount.textContent = price;
+      el.appendChild(badge);
+      el.appendChild(from);
+      el.appendChild(amount);
+      return el;
+    };
+
+    // Hidden copies of the labels, to know how much room each one needs. A
+    // cluster's label only varies by its cheapest member, so one per property
+    // covers every grouping (sized for a two-digit count).
+    const probe = (el: HTMLElement) => {
+      el.classList.add("w-max");
+      return measure.appendChild(el);
+    };
+    measure.replaceChildren();
+    const pinProbes = new Map(geo.map((p) => [p.urlSeg, probe(pinLabel(p))]));
+    const clusterProbes = new Map(
+      open.filter((p) => p.mapPrice).map((p) => [p.urlSeg, probe(clusterLabel(10, p.mapPrice!))]),
+    );
+    const nameMerge: MergeBox = { dx: 40, dy: 40 };
+    const clusterSize = (ids: string[]) => {
+      const p = cheapest(ids);
+      const el = p && clusterProbes.get(p.urlSeg);
+      return el ? { w: el.offsetWidth, h: el.offsetHeight } : { w: 36, h: 36 };
+    };
 
     const openList = (ids: string[], at: [number, number], viaKeyboard: boolean) => {
       popup?.remove();
@@ -202,7 +263,11 @@ export function CollectionMap({
       const points = ids.map((id) => byId.get(id)!).map((p) => ({ lng: p.lng as number, lat: p.lat as number }));
       const bounds = new maplibregl.LngLatBounds();
       points.forEach((p) => bounds.extend([p.lng, p.lat]));
-      if (separatesAtZoom(points, MAX_CLUSTER_ZOOM, merge)) {
+      // Priced pins need their labels apart, not just their centres.
+      const apart = priced
+        ? { dx: Math.max(...ids.map((id) => pinProbes.get(id)!.offsetWidth)) + 6, dy: 42 }
+        : nameMerge;
+      if (separatesAtZoom(points, MAX_CLUSTER_ZOOM, apart)) {
         map.fitBounds(bounds, { padding: 80, maxZoom: MAX_CLUSTER_ZOOM });
       } else {
         openList(ids, at, viaKeyboard); // same address: no zoom level tells them apart
@@ -215,25 +280,26 @@ export function CollectionMap({
       const at: [number, number] = cluster
         ? map.unproject([item.x, item.y]).toArray()
         : [byId.get(item.id)!.lng as number, byId.get(item.id)!.lat as number];
-      const el = markerButton(ids.map((id) => byId.get(id)!.name).join(", "));
-      const face = document.createElement("span");
+      const names = ids.map((id) => byId.get(id)!.name).join(", ");
+      const isSoldOut = !cluster && byId.get(ids[0])!.soldOut;
+      const el = markerButton(isSoldOut ? `${names} · ${soldOutLabel}` : names);
       if (cluster) {
-        face.className =
+        const best = cheapest(ids);
+        const bubble = document.createElement("span");
+        bubble.className =
           "flex h-9 w-9 items-center justify-center rounded-full border-2 text-caption font-bold transition-transform";
-        face.textContent = String(ids.length);
-        el.appendChild(face);
+        bubble.textContent = String(ids.length);
+        el.appendChild(best ? clusterLabel(ids.length, best.mapPrice!) : bubble.cloneNode(true));
+        el.appendChild(bubble);
       } else {
-        const p = byId.get(item.id)!;
-        face.className = LABEL_CLASS;
-        face.textContent = p.fromPrice ?? p.name;
         const dot = document.createElement("span");
         // The padding makes the small dot an easier target to tap.
         dot.className = "block p-2";
         const core = document.createElement("span");
-        core.className = "block h-3.5 w-3.5 rounded-full border-2";
-        core.style.cssText = "background:var(--accent);border-color:#fffdfa;box-shadow:0 1px 5px rgba(70,55,35,0.55)";
+        core.className = `block rounded-full border-2 ${isSoldOut ? "h-3 w-3" : "h-3.5 w-3.5"}`;
+        core.style.cssText = `background:${isSoldOut ? "#9a9388" : "var(--accent)"};border-color:#fffdfa;box-shadow:0 1px 5px rgba(70,55,35,0.55)`;
         dot.appendChild(core);
-        el.appendChild(face);
+        el.appendChild(pinLabel(byId.get(ids[0])!));
         el.appendChild(dot);
       }
       el.addEventListener("click", (e) => {
@@ -246,7 +312,7 @@ export function CollectionMap({
         el.addEventListener("mouseleave", () => live.current.setHoveredId(null));
       }
       const marker = new maplibregl.Marker({ element: el }).setLngLat(at).addTo(map);
-      return { marker, ids, cluster, labelled: false, shift: 0 };
+      return { marker, ids, cluster, soldOut: isSoldOut, labelled: false, shift: 0 };
     };
 
     const layout = () => {
@@ -255,12 +321,22 @@ export function CollectionMap({
         { left: 0, top: 0, right: 180, bottom: 58 }, // the "stays in view" chip
         { left: width - 54, top: height - 120, right: width, bottom: height }, // zoom and credit buttons
       ];
-      const pins = geo.map((p, i) => {
+      const place = (p: CollectionMapProperty) => {
         const { x, y } = map.project([p.lng as number, p.lat as number]);
-        return { id: p.urlSeg, x, y, labelW: probes[i].offsetWidth, labelH: probes[i].offsetHeight };
-      });
-      const widths = new Map(pins.map((p) => [p.id, p.labelW]));
-      const items = declutter(pins, merge, { width, height }, blocked);
+        const el = pinProbes.get(p.urlSeg)!;
+        return { id: p.urlSeg, x, y, labelW: el.offsetWidth, labelH: el.offsetHeight };
+      };
+      const items: MapItem[] = [
+        ...declutter(open.map(place), {
+          view: { width, height },
+          blocked,
+          merge: priced ? clusterSize : nameMerge,
+        }),
+        // Never grouped, so a bubble counts only what can be booked.
+        ...soldOut.map(place).map(
+          (p): MapItem => ({ kind: "pin", id: p.id, x: p.x, y: p.y, labelled: false, shift: edgeShift(p.x, p.labelW, width) }),
+        ),
+      ];
       const keys = new Set(items.map(itemKey));
       drawn.forEach((d, key) => {
         if (keys.has(key)) return;
@@ -271,11 +347,8 @@ export function CollectionMap({
         const key = itemKey(item);
         let d = drawn.get(key);
         if (!d) drawn.set(key, (d = create(item)));
-        d.labelled = item.kind === "pin" && item.labelled;
-        if (item.kind === "pin") {
-          const half = (widths.get(item.id)! * 1.12) / 2 + 6;
-          d.shift = Math.max(0, half - item.x) - Math.max(0, item.x + half - width);
-        }
+        d.labelled = item.labelled;
+        d.shift = item.shift;
         paint(d, live.current.hoveredId, live.current.activeId);
       }
     };
