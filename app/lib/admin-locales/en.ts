@@ -588,6 +588,7 @@ const EN: Record<string, string> = {
   bkdCancelHint: "Marks the booking cancelled, emails the guest, and frees the inventory. Issue a refund separately (Payment section above) if one is due.",
 
   // -- bookings list + email settings --
+  bkStatus_processing: "Being processed",
   bkStatus_confirmed: "Sent to the channel manager",
   bkStatus_simulated: "Demo — not sent",
   bkStatus_failed: "Failed to send",

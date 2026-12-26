@@ -11,7 +11,7 @@ export interface PendingBooking {
   /** Connected Stripe account the Checkout Session runs on. */
   account: string;
   /** Fully-built record minus the fields decided at finalize time. */
-  record: Omit<BookingRecord, "status" | "channexId" | "error" | "inventoryHeld" | "payment">;
+  record: Omit<BookingRecord, "status" | "finalizing" | "channexId" | "error" | "inventoryHeld" | "payment">;
   /** The Open Channel booking payload to push to Channex on finalize. */
   channexPayload: unknown;
   /** Whether to push live to Channex (vs simulate). */
@@ -40,6 +40,10 @@ export interface PendingBooking {
   /** Hosted payment URL (Stripe or Viva). Stashed after the session is created
    *  so a double-submit of the same stay can reuse it instead of minting another. */
   paymentUrl?: string;
+  /** When that page stops taking payment (ms), where we set its lifetime. */
+  paymentUrlExpiresAt?: number;
+  /** The guest finished on the page, but the payment method settles later. */
+  awaitingPayment?: boolean;
   /** Stripe Checkout Session id, stashed with paymentUrl. Lets the reconcile
    *  cron look the session up when neither the guest's return nor the webhook
    *  arrives (see stripe-reconcile.server.ts). */
@@ -89,7 +93,10 @@ export async function holdPendingForAsyncPayment(ref: string, pending: PendingBo
   const kv = getConfigKV();
   const metadata = stripeMeta(pending, true);
   if (kv && metadata) {
-    await kv.put(key(ref), JSON.stringify(pending), { expirationTtl: ASYNC_PAYMENT_TTL_SECONDS, metadata });
+    await kv.put(key(ref), JSON.stringify({ ...pending, awaitingPayment: true }), {
+      expirationTtl: ASYNC_PAYMENT_TTL_SECONDS,
+      metadata,
+    });
   }
 }
 

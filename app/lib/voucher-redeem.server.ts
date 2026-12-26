@@ -14,18 +14,17 @@ import { casUpdateVoucher } from "./vouchers.server";
 import {
   claimBooking,
   generateReference,
+  newBookingAttempt,
   stayAvailabilityItems,
-  updateBooking,
   type BookingRecord,
 } from "./bookings.server";
-import { availabilityShortfall, decrementAvailability } from "./ari/admin.server";
+import { availabilityShortfall } from "./ari/admin.server";
 import { guestNoteLine } from "./booking-create.server";
 import { getInventory } from "./ari/read.server";
 import { getRates, getRooms, rateChannexId } from "./catalog.server";
 import { getSettings } from "./overrides.server";
 import { getConfig } from "./config.server";
-import { pushOpenChannelBooking } from "./open-channel.server";
-import { afterCommit, payloadWithPayment } from "./booking-finalize.server";
+import { completeBooking, payloadWithPayment } from "./booking-finalize.server";
 import { sendBookingEmails } from "./email.server";
 import { dispatchWebhook } from "./webhooks.server";
 import { serializeBooking } from "./api-serialize";
@@ -177,10 +176,10 @@ export async function redeemPackageVoucher(input: RedeemInput): Promise<RedeemRe
     ],
   };
 
-  const provisional: BookingRecord = {
+  const record: BookingRecord = {
     id: bookingId,
     reference,
-    status: "simulated",
+    status: "processing",
     lifecycle: "active",
     createdAt: now,
     lang: input.lang,
@@ -197,46 +196,17 @@ export async function redeemPackageVoucher(input: RedeemInput): Promise<RedeemRe
     payment: { provider: "voucher", mode: "payment", accountId: "", sessionId: "", amount: v.product.price, currency: settings.currency || "GBP" },
     inventoryHeld: false,
   };
+  // Stamp the prepaid-package payment onto the payload (meta.payment), same as
+  // a normal finalize — the note above already tells the PMS in plain text.
+  const provisional: BookingRecord = {
+    ...record,
+    channexPayload: payloadWithPayment(channexPayload, record),
+    finalizing: newBookingAttempt({ live, origin: input.origin, skipAvailabilityCheck: true }),
+  };
   const claim = await claimBooking(pid, provisional);
   if (!claim.won) return { ok: true, booking: claim.existing ?? provisional };
 
-  // Stamp the prepaid-package payment onto the payload (meta.payment), same as
-  // a normal finalize — the note above already tells the PMS in plain text.
-  const payload = payloadWithPayment(channexPayload, provisional);
-
-  let status: BookingRecord["status"] = "simulated";
-  let channexId: string | undefined;
-  let error: string | undefined;
-  if (live) {
-    try {
-      const result = (await pushOpenChannelBooking(payload)) as { reservation_id?: string; id?: string } | undefined;
-      channexId = result?.reservation_id || result?.id || undefined;
-      status = "confirmed";
-    } catch (e) {
-      status = "failed";
-      error = e instanceof Error ? e.message : "The channel manager rejected the booking.";
-    }
-  }
-  const patch: Partial<BookingRecord> = {
-    status,
-    channexId,
-    error,
-    channexPayload: payload,
-    inventoryHeld: status !== "failed",
-  };
-  const booking: BookingRecord = (await updateBooking(pid, bookingId, patch)) ?? { ...provisional, ...patch };
-
-  // Guarded for the same reason as the paid finalize (see afterCommit): the
-  // voucher is spent and the booking exists, so a failure in the follow-up must
-  // be logged, not thrown at the guest redeeming it.
-  if (status !== "failed") {
-    const ref = booking.reference;
-    await afterCommit(ref, "inventory decrement", () => decrementAvailability(pid, items));
-    await afterCommit(ref, "booking emails", () => sendBookingEmails(pid, booking, input.origin));
-    await afterCommit(ref, "booking.created webhook", () =>
-      dispatchWebhook(pid, "booking.created", serializeBooking(booking), Date.now()),
-    );
-  }
+  const booking = await completeBooking(pid, provisional);
   // On a failed push the voucher stays redeemed + linked: the booking exists
   // with a Retry button in admin, exactly like a failed paid booking.
   return { ok: true, booking };

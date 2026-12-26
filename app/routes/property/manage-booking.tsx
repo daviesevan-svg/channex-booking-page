@@ -70,7 +70,8 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     // Room and rate names in the language the guest is reading; the stored
     // record keeps the base names (display-only, nothing is written back).
     booking: { ...booking, rooms: await localizeBookingRooms(pid, booking.rooms, lang) },
-    canCancel: gate.canCancel,
+    // Not while it is still being sent: cancelBookingIfActive would refuse.
+    canCancel: gate.canCancel && booking.status !== "processing",
     cancelReason: gate.reason,
     // Inside a paying band: what was paid, what comes back, and the charge —
     // for the notice above the button and the confirmation. Null in the free
@@ -109,13 +110,12 @@ export async function action({ params, request }: Route.ActionArgs) {
       // Atomic: only the ONE request whose write flips active→cancelled runs
       // the side effects. A concurrent duplicate gets undefined and does
       // nothing — before this, both released inventory and both refunded.
-      const updated = await cancelBookingIfActive(pid, booking.id, {
+      const cancelled = await cancelBookingIfActive(pid, booking.id, {
         cancelledAt: new Date().toISOString(),
-        inventoryHeld: false,
       });
-      if (!updated) return redirect(`${base}/manage/${params.id}`);
+      if (!cancelled) return redirect(`${base}/manage/${params.id}`);
       // Give the nights back to inventory (only if this booking held them).
-      if (booking.inventoryHeld) {
+      if (cancelled.heldInventory) {
         await incrementAvailability(
           pid,
           stayAvailabilityItems(booking.rooms, booking.checkin, booking.nights),
@@ -123,13 +123,13 @@ export async function action({ params, request }: Route.ActionArgs) {
       }
       // Cancel the reservation upstream in Channex too (best-effort), so the
       // hotel's PMS doesn't keep a live booking after the guest cancelled.
-      await cancelChannexBooking(pid, booking);
+      await cancelChannexBooking(pid, cancelled.booking);
       // Auto-refund (if the property opted in): what the band the guest is in
       // owes back — all of the charge in the free window, part of it inside a
       // paying band, nothing when a deposit is smaller than the penalty (no
       // gateway call at all then). Otherwise the hotel refunds manually. No-op
       // for guarantee-card bookings (no charge taken).
-      let finalBooking = updated;
+      let finalBooking = cancelled.booking;
       if (settings.autoRefund && gate.refund > 0) {
         const partial = gate.refund < gate.charged;
         const r = await refundBookingCharge(pid, finalBooking, {

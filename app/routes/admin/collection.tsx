@@ -188,7 +188,7 @@ export async function action({ params, request }: Route.ActionArgs) {
   if (intent === "approveRequest" || intent === "declineRequest") {
     const propertyId = String(form.get("propertyId") || "");
     const approved = intent === "approveRequest";
-    if (await resolveMembership(params.slug, propertyId, approved)) {
+    if (await resolveMembership(params.slug, propertyId, approved, "collection")) {
       const c = (await getVisibleCollections(request)).find((x) => x.slug === params.slug);
       if (c) await notifyProperty(propertyId, approved ? "approved" : "declined", c, request);
     }
@@ -204,6 +204,10 @@ export async function action({ params, request }: Route.ActionArgs) {
   });
   if (!logo.ok) return { error: logo.error };
 
+  // Ticking a box makes a property active at once, so it only works for the
+  // user's own: anyone else's has to be added or invited, and may have refused.
+  const ownIds = new Set((await getVisibleProperties(request)).map((p) => p.id));
+
   const themeRaw = String(form.get("theme") || "").trim();
   const res = await updateCollection(params.slug, {
     name: String(form.get("name") || ""),
@@ -218,7 +222,7 @@ export async function action({ params, request }: Route.ActionArgs) {
     // The checkbox list only offers the operator's OWN properties, so a plain
     // save would mark every external member as having left. Carry them through.
     propertyIds: [
-      ...form.getAll("propertyIds").map(String),
+      ...form.getAll("propertyIds").map(String).filter((id) => ownIds.has(id)),
       ...(await externalActiveIds(request, params.slug)),
     ],
     theme: themeRaw === "custom" || isThemeId(themeRaw) ? (themeRaw as never) : undefined,

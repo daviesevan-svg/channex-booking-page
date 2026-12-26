@@ -57,64 +57,54 @@ describe("hashCheckoutIntent", () => {
 });
 
 describe("decideWebCheckoutReplay", () => {
-  it("replays a cached Stripe/Viva URL ahead of everything else", () => {
-    expect(
-      decideWebCheckoutReplay({
-        cached: { kind: "payment", reference: "ABC123", url: "https://checkout.stripe.com/s/1" },
-        booking: { status: "confirmed", reference: "ABC123" },
-        paymentUrl: "https://other.example/pay",
-      }),
-    ).toEqual({ kind: "payment", url: "https://checkout.stripe.com/s/1" });
+  const now = Date.parse("2026-12-26T12:00:00Z");
+  const decide = (input: Partial<Parameters<typeof decideWebCheckoutReplay>[0]>) =>
+    decideWebCheckoutReplay({ cached: null, booking: null, pendingLink: null, now, ...input });
+  const url = "https://checkout.stripe.com/s/1";
+  const paying = { kind: "payment" as const, reference: "ABC123", url, expiresAt: now + 1 };
+
+  it("replays a payment link while its page is still payable", () => {
+    expect(decide({ cached: paying })).toEqual({ kind: "payment", url });
+    // Written before links recorded their expiry, or a gateway we don't know it for.
+    expect(decide({ cached: { kind: "payment", reference: "ABC123", url } })).toEqual({ kind: "payment", url });
+  });
+
+  it("reuses the pending booking's link when KV has not caught up", () => {
+    expect(decide({ pendingLink: { url, expiresAt: now + 1 } })).toEqual({ kind: "payment", url });
+  });
+
+  it("starts again once the payment page has closed", () => {
+    expect(decide({ cached: { ...paying, expiresAt: now } })).toEqual({ kind: "restart" });
+    expect(decide({ pendingLink: { url, expiresAt: now } })).toEqual({ kind: "restart" });
+  });
+
+  it("does not start again while a slow payment is settling", () => {
+    expect(decide({ cached: { ...paying, expiresAt: now }, awaitingPayment: true })).toEqual({ kind: "payment", url });
+  });
+
+  it("never sends the guest of a standing booking back to pay", () => {
+    for (const status of ["processing", "confirmed", "simulated"]) {
+      expect(decide({ cached: paying, booking: { status, lifecycle: "active", reference: "ABC123" } })).toEqual({
+        kind: "confirmed",
+        reference: "ABC123",
+      });
+    }
+  });
+
+  it("starts again after a failed or cancelled booking, whatever the cache says", () => {
+    for (const cached of [paying, { kind: "confirmed" as const, reference: "ABC123" }, null]) {
+      expect(decide({ cached, booking: { status: "failed", reference: "ABC123" } })).toEqual({ kind: "restart" });
+      expect(
+        decide({ cached, booking: { status: "confirmed", lifecycle: "cancelled", reference: "ABC123" } }),
+      ).toEqual({ kind: "restart" });
+    }
   });
 
   it("sends a second uncarded submit to the existing confirmation", () => {
-    expect(
-      decideWebCheckoutReplay({
-        cached: { kind: "confirmed", reference: "ABC123" },
-        booking: { status: "simulated", reference: "ABC123" },
-        paymentUrl: null,
-      }),
-    ).toEqual({ kind: "confirmed", reference: "ABC123" });
-  });
-
-  it("reuses a pending payment URL when KV has not caught up", () => {
-    expect(
-      decideWebCheckoutReplay({
-        cached: null,
-        booking: null,
-        paymentUrl: "https://www.vivapayments.com/web/checkout?ref=9",
-      }),
-    ).toEqual({ kind: "payment", url: "https://www.vivapayments.com/web/checkout?ref=9" });
-  });
-
-  it("reuses a standing booking when the cache is empty", () => {
-    expect(
-      decideWebCheckoutReplay({
-        cached: null,
-        booking: { status: "confirmed", lifecycle: "active", reference: "ABC123" },
-        paymentUrl: null,
-      }),
-    ).toEqual({ kind: "confirmed", reference: "ABC123" });
-  });
-
-  it("does not reuse a cancelled or failed booking — the guest can try again", () => {
-    expect(
-      decideWebCheckoutReplay({
-        cached: { kind: "confirmed", reference: "ABC123" },
-        booking: { status: "confirmed", lifecycle: "cancelled", reference: "ABC123" },
-        paymentUrl: null,
-      }),
-    ).toBeNull();
-    expect(
-      decideWebCheckoutReplay({
-        cached: null,
-        booking: { status: "failed", reference: "ABC123" },
-        paymentUrl: null,
-      }),
-    ).toBeNull();
+    expect(decide({ cached: { kind: "confirmed", reference: "ABC123" } })).toEqual({ kind: "confirmed", reference: "ABC123" });
   });
 
   it("returns null for a first submit (or an in-flight one with no URL yet)", () => {
-    expect(decideWebCheckoutReplay({ cached: null, booking: null, paymentUrl: null })).toBeNull();
+    expect(decide({})).toBeNull();
   });
 });

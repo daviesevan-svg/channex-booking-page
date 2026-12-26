@@ -5,6 +5,7 @@
 // Multi-tenant: each property connects its own Stripe account (Connect Standard,
 // OAuth). Charges run as direct charges on the connected account by passing the
 // `Stripe-Account` header. This module is the platform-side client.
+import { PAYMENT_LINK_SECONDS } from "./checkout-idem";
 import { getConfig } from "./config.server";
 import { hmacSha256Hex, timingSafeEqual } from "./hmac.server";
 import { OUTBOUND_FETCH_TIMEOUT_MS } from "./io-timeout";
@@ -243,7 +244,7 @@ export function buildCheckoutSessionParams(spec: CheckoutSessionSpec): Record<st
     customer_email: spec.email,
     metadata: spec.metadata,
     ...(spec.locale ? { locale: spec.locale } : {}),
-    expires_at: Math.floor(Date.now() / 1000) + 60 * 60,
+    expires_at: Math.floor(Date.now() / 1000) + PAYMENT_LINK_SECONDS,
     success_url: spec.successUrl,
     cancel_url: spec.cancelUrl,
     ...(spec.submitMessage ? { custom_text: { submit: { message: spec.submitMessage } } } : {}),

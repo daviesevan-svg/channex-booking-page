@@ -567,6 +567,7 @@ const TR: Record<string, string> = {
   bkdCancelBooking: "Rezervasyonu iptal et",
   bkdCancelHint:
     "Rezervasyonu iptal olarak işaretler, misafire e-posta gönderir ve envanteri serbest bırakır. Gerekiyorsa iadeyi ayrıca yapın (yukarıdaki Ödeme bölümü).",
+  bkStatus_processing: "İşleniyor",
   bkStatus_confirmed: "Kanal yöneticinize gönderildi",
   bkStatus_simulated: "Demo — gönderilmedi",
   bkStatus_failed: "Gönderilemedi",

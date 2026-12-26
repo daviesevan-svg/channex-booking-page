@@ -10,6 +10,7 @@ import { getConfigKV, getDB } from "./config.server";
 import { db, d1Retry, schemaOnce } from "./d1.server";
 import { decideWebCheckoutReplay, type WebCheckoutCached } from "./checkout-idem";
 import { getPending } from "./pending-bookings.server";
+import { releaseGiftHold } from "./vouchers.server";
 
 // Match pending-booking TTL: after this the Stripe session is long dead, and a
 // later identical stay is a new booking, not a replay.
@@ -135,50 +136,62 @@ export async function claimCheckoutReference(pid: string, fingerprint: string): 
 }
 
 /** Drop a failed attempt so the guest's next submit is a new intent, not a
- *  replay of a Stripe/Viva error bound to the same reference for 24h. */
-export async function releaseCheckoutIntent(pid: string, fingerprint: string): Promise<void> {
+ *  replay of a Stripe/Viva error bound to the same reference for 24h.
+ *
+ *  Pass `reference` to drop the claim only while it is still that one: two
+ *  submits that both find the same dead attempt must end up sharing one new
+ *  reference, not each deleting the other's. */
+export async function releaseCheckoutIntent(pid: string, fingerprint: string, reference?: string): Promise<void> {
   const kv = getConfigKV();
   if (kv) await kv.delete(idemKey(pid, fingerprint));
   if (!getDB()) return;
   await ensureIntentSchema();
   await db()
-    .prepare(`DELETE FROM checkout_intent WHERE pid = ? AND fingerprint = ?`)
-    .bind(pid, fingerprint)
+    .prepare(`DELETE FROM checkout_intent WHERE pid = ? AND fingerprint = ? AND (? IS NULL OR reference = ?)`)
+    .bind(pid, fingerprint, reference ?? null, reference ?? null)
     .run();
 }
 
 /** Look up a prior submit of this stay. Redirect when one already produced a
- *  payment URL or a standing booking; otherwise return the (shared) reference
- *  so this request continues as that same stay. */
+ *  live payment page or a standing booking; otherwise return the (shared)
+ *  reference so this request continues as that same stay. */
 export async function resolveWebCheckoutIntent(
   pid: string,
   fingerprint: string,
   confirmUrl: (reference: string) => string,
+  now = Date.now(),
 ): Promise<{ kind: "redirect"; url: string; document: boolean } | { kind: "continue"; reference: string }> {
-  const cached = await readWebCheckoutIdem(pid, fingerprint);
-  const firstRef = cached?.reference ?? (await claimCheckoutReference(pid, fingerprint));
-  const booking = await getBookingByReference(pid, firstRef);
-  const pending = await getPending(firstRef);
-  const replay = decideWebCheckoutReplay({
-    cached: cached ?? null,
-    booking: booking
-      ? { status: booking.status, lifecycle: booking.lifecycle, reference: booking.reference }
-      : null,
-    paymentUrl: pending?.paymentUrl ?? null,
-  });
-  // `document` marks a redirect the caller must send as a DOCUMENT navigation.
-  // The confirmation page is one: a client-side redirect there has to discover
-  // the route first, which fails outright in a tab whose build has been
-  // deployed over (see the note at the redirectDocument call in checkout.tsx).
-  // A payment URL is cross-origin, so it is a document navigation regardless.
-  if (replay?.kind === "payment") return { kind: "redirect", url: replay.url, document: false };
-  if (replay?.kind === "confirmed") return { kind: "redirect", url: confirmUrl(replay.reference), document: true };
+  let cached = await readWebCheckoutIdem(pid, fingerprint);
+  // Round again after dropping a dead attempt: the reference we then get may be
+  // one that a simultaneous submit has already taken further.
+  for (let round = 0; round < 3; round++) {
+    const reference = cached?.reference ?? (await claimCheckoutReference(pid, fingerprint));
+    const booking = await getBookingByReference(pid, reference);
+    const pending = await getPending(reference);
+    const replay = decideWebCheckoutReplay({
+      cached,
+      booking: booking
+        ? { status: booking.status, lifecycle: booking.lifecycle, reference: booking.reference }
+        : null,
+      pendingLink: pending?.paymentUrl ? { url: pending.paymentUrl, expiresAt: pending.paymentUrlExpiresAt } : null,
+      awaitingPayment: pending?.awaitingPayment,
+      now,
+    });
+    // `document` marks a redirect the caller must send as a DOCUMENT navigation.
+    // The confirmation page is one: a client-side redirect there has to discover
+    // the route first, which fails outright in a tab whose build has been
+    // deployed over (see the note at the redirectDocument call in checkout.tsx).
+    // A payment URL is cross-origin, so it is a document navigation regardless.
+    if (replay?.kind === "payment") return { kind: "redirect", url: replay.url, document: false };
+    if (replay?.kind === "confirmed") return { kind: "redirect", url: confirmUrl(replay.reference), document: true };
+    if (!replay) return { kind: "continue", reference };
 
-  // Cancelled/failed (or a first submit): make sure we are not bound to a
-  // dead reference. Releasing then claiming is a no-op when nothing was stored.
-  if (booking && (booking.lifecycle === "cancelled" || booking.status === "failed")) {
-    await releaseCheckoutIntent(pid, fingerprint);
-    return { kind: "continue", reference: await claimCheckoutReference(pid, fingerprint) };
+    await releaseCheckoutIntent(pid, fingerprint, reference);
+    // The dead page's gift-voucher hold outlives it. Left in place it would make
+    // the same voucher look spent on the guest's second try.
+    const code = pending?.voucherRedemption?.code;
+    if (code && !booking) await releaseGiftHold(pid, code, reference);
+    cached = null;
   }
-  return { kind: "continue", reference: firstRef };
+  return { kind: "continue", reference: await claimCheckoutReference(pid, fingerprint) };
 }

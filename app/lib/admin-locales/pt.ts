@@ -582,6 +582,7 @@ const PT: Record<string, string> = {
   bkdCancelHint: "Marca a reserva como cancelada, envia e-mail ao hóspede e liberta o inventário. Emita um reembolso separadamente (secção Pagamento acima) se for devido.",
 
   // -- bookings list + email settings --
+  bkStatus_processing: "Em processamento",
   bkStatus_confirmed: "Enviada para o channel manager",
   bkStatus_simulated: "Demonstração — não enviada",
   bkStatus_failed: "Falha no envio",

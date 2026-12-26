@@ -22,7 +22,7 @@ import {
   withinAvailability,
   type ResolvedLine,
 } from "~/lib/cart";
-import { canonicalCheckoutIntent, hashCheckoutIntent } from "~/lib/checkout-idem";
+import { canonicalCheckoutIntent, hashCheckoutIntent, PAYMENT_LINK_SECONDS } from "~/lib/checkout-idem";
 import {
   releaseCheckoutIntent,
   resolveWebCheckoutIntent,
@@ -693,8 +693,9 @@ export async function action({ params, request }: Route.ActionArgs) {
         traceSubmit({ provider: "viva", pending_found: true, outcome: "error", error: safeTraceError(e), error_kind: traceErrorKind(e), http_status: 200 });
         return { paymentError: "failed" as const };
       }
-      await stashPending(reference, { ...pending, paymentUrl: payUrl });
-      await writeWebCheckoutIdem(stay.channelId, fingerprint, { kind: "payment", reference, url: payUrl });
+      const expiresAt = Date.now() + PAYMENT_LINK_SECONDS * 1000;
+      await stashPending(reference, { ...pending, paymentUrl: payUrl, paymentUrlExpiresAt: expiresAt });
+      await writeWebCheckoutIdem(stay.channelId, fingerprint, { kind: "payment", reference, url: payUrl, expiresAt });
       traceSubmit({ provider: "viva", order_code: orderCode, payment_id: orderCode, pending_found: true, outcome: "pending_payment", http_status: 302 });
       throw redirect(payUrl);
     }
@@ -822,8 +823,9 @@ export async function action({ params, request }: Route.ActionArgs) {
       traceSubmit({ provider: "stripe", pending_found: true, outcome: "error", error: "stripe session missing url", http_status: 200 });
       return { paymentError: "failed" as const };
     }
-    await stashPending(reference, { ...pending, paymentUrl: sessionUrl, stripeSessionId: sessionId });
-    await writeWebCheckoutIdem(stay.channelId, fingerprint, { kind: "payment", reference, url: sessionUrl });
+    const expiresAt = Date.now() + PAYMENT_LINK_SECONDS * 1000;
+    await stashPending(reference, { ...pending, paymentUrl: sessionUrl, paymentUrlExpiresAt: expiresAt, stripeSessionId: sessionId });
+    await writeWebCheckoutIdem(stay.channelId, fingerprint, { kind: "payment", reference, url: sessionUrl, expiresAt });
     traceSubmit({ provider: "stripe", pending_found: true, outcome: "pending_payment", http_status: 302 });
     throw redirect(sessionUrl);
   }

@@ -10,6 +10,7 @@ export const BOOKING_TRACE_EVENTS = {
   claim: "booking.claim",
   finalize: "booking.finalize",
   channexPush: "booking.channex_push",
+  recover: "booking.recover",
   stripeWebhook: "stripe.webhook",
   stripeReturn: "stripe.return",
   stripeReconcile: "stripe.reconcile",
@@ -22,10 +23,12 @@ export const BOOKING_TRACE_EVENTS = {
 
 export type BookingTraceEvent = (typeof BOOKING_TRACE_EVENTS)[keyof typeof BOOKING_TRACE_EVENTS];
 
-/** `claimed` / `duplicate` are the claim latch. `pending_payment` is the
+/** `claimed` / `duplicate` are the claim latch. `processing` is a caller that found
+ *  another attempt still working on the booking. `pending_payment` is the
  *  redirect onto a hosted payment page, before any booking row exists. */
 export type BookingTraceOutcome =
   | "confirmed"
+  | "processing"
   | "failed"
   | "refunded"
   | "rejected"
@@ -93,6 +96,7 @@ export function traceErrorKind(error: unknown, message = safeTraceError(error)):
 export function outcomeOfRecord(record: { status: string; payment?: { refund?: unknown } | null }): BookingTraceOutcome {
   if (record.status === "failed") return record.payment?.refund ? "refunded" : "failed";
   if (record.status === "confirmed" || record.status === "simulated") return "confirmed";
+  if (record.status === "processing") return "processing";
   return "error";
 }
 

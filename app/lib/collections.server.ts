@@ -428,17 +428,22 @@ export async function requestToJoin(slug: string, propertyId: string): Promise<R
   return { ok: true, status };
 }
 
-/** Moves a waiting membership to its conclusion. Used by the operator on a
- *  `requested` row and by the property on an `invited` one — the same two
- *  outcomes either way, so one function serves both sides. */
+/** Who is acting on a membership. The caller has already checked that the user
+ *  runs this collection, or manages this property. */
+export type MembershipSide = "collection" | "property";
+
+/** Moves a waiting membership to its conclusion. Only the side that was ASKED
+ *  may answer: the property for an `invited` row, the operator for a
+ *  `requested` one. Otherwise either could approve its own proposal. */
 export async function resolveMembership(
   slug: string,
   propertyId: string,
   accept: boolean,
+  by: MembershipSide,
 ): Promise<boolean> {
   const c = await readOne(normalizeSlug(slug));
   const m = c?.members.find((x) => x.propertyId === propertyId);
-  if (!c || !m || (m.status !== "invited" && m.status !== "requested")) return false;
+  if (!c || !m || m.status !== (by === "property" ? "invited" : "requested")) return false;
 
   const now = new Date().toISOString();
   Object.assign(
@@ -451,13 +456,15 @@ export async function resolveMembership(
   return true;
 }
 
-/** Ends a membership. `block` marks it declined so the collection can't simply
- *  re-add the property; a plain leave allows a later invitation. Either side may
- *  call this — leaving never needs the other party's agreement. */
+/** Ends a membership, or withdraws one still waiting. `block` marks it declined
+ *  so the collection can't simply re-add the property; a plain leave allows a
+ *  later invitation. Either side may call this — leaving never needs the other
+ *  party's agreement. One that has already ended stays as it is: turning
+ *  `declined` into `left` would lift the property's block. */
 export async function endMembership(slug: string, propertyId: string, block = false): Promise<boolean> {
   const c = await readOne(normalizeSlug(slug));
   const m = c?.members.find((x) => x.propertyId === propertyId);
-  if (!c || !m) return false;
+  if (!c || !m || !activeOrWaiting(m.status)) return false;
   m.status = block ? "declined" : "left";
   m.endedAt = new Date().toISOString();
   await writeOne(c);

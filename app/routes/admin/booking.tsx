@@ -46,13 +46,22 @@ export async function action({ params, request }: Route.ActionArgs) {
   const form = await request.formData();
   const intent = form.get("intent");
 
+  // An attempt is still finishing this booking; nothing here may overtake it.
+  if (booking.status === "processing") {
+    return { error: "This booking is still being processed. Try again in a few minutes." };
+  }
+
   if (intent === "retry") {
-    const r = await retryChannexPush(propertyId, booking, new URL(request.url).origin);
+    const r = await retryChannexPush(propertyId, booking.id, new URL(request.url).origin);
     if (r.ok) return { retried: true as const };
     return {
       error:
         r.reason === "not_failed"
           ? "Only a failed booking can be retried."
+          : r.reason === "cancelled"
+            ? "This booking is cancelled, so it can't be sent again."
+          : r.reason === "refunded"
+            ? "This booking has been refunded, so it can't be sent again."
           : r.reason === "no_payload"
             ? "No stored channel manager payload to retry (legacy failed booking)."
             : `The channel manager rejected it again: ${r.error}`,
@@ -94,22 +103,28 @@ export async function action({ params, request }: Route.ActionArgs) {
     const emailChanged = changes.some((c) => c.field === "email");
 
     const by = (await getAdminEmail(request)) ?? undefined;
-    const guest = { ...booking.guest, ...next };
-    // Also patch the stored Channex payload so any later revision (cancellation)
-    // carries the corrected details too.
-    const patchedPayload = payloadWithGuest(booking.channexPayload, guest);
-    const updated =
-      (await updateBooking(propertyId, booking.id, {
+    const at = new Date().toISOString();
+    const updated = await updateBooking(propertyId, booking.id, (current) => {
+      // Re-checked on the stored row: it may have been cancelled, or a retry
+      // started, since the page loaded.
+      if ((current.lifecycle ?? "active") !== "active" || current.status === "processing") return null;
+      const guest = { ...current.guest, ...next };
+      // Also patch the stored Channex payload so any later revision (cancellation)
+      // carries the corrected details too.
+      const patchedPayload = payloadWithGuest(current.channexPayload, guest);
+      return {
         guest,
-        edits: [...(booking.edits ?? []), { at: new Date().toISOString(), by, changes }],
+        edits: [...(current.edits ?? []), { at, by, changes }],
         ...(patchedPayload ? { channexPayload: patchedPayload } : {}),
-      })) ?? booking;
+      };
+    });
+    if (!updated) return { error: "This booking changed while you were editing. Reload the page and try again." };
 
     // Tell Channex (status "modified", same payload) so the PMS copy is corrected.
     // Best-effort: the local edit stands either way; a failure is surfaced below.
     const push = await pushGuestModification(propertyId, updated);
     const pushWarning =
-      booking.channexId && !push.pushed
+      updated.channexId && !push.pushed
         ? `Saved here, but the update couldn't be sent to your channel manager — the PMS copy keeps the old details. (${push.error ?? "push failed"})`
         : undefined;
 
@@ -127,19 +142,18 @@ export async function action({ params, request }: Route.ActionArgs) {
     const by = (await getAdminEmail(request)) ?? undefined;
     // Atomic active→cancelled: a double-click's second request gets undefined
     // here and must not release inventory or cancel in Channex a second time.
-    const updated = await cancelBookingIfActive(propertyId, booking.id, {
+    const cancelled = await cancelBookingIfActive(propertyId, booking.id, {
       cancelledAt: new Date().toISOString(),
       cancelledBy: by,
-      inventoryHeld: false,
     });
-    if (!updated) return { error: "This booking is already cancelled." };
+    if (!cancelled) return { error: "This booking is already cancelled, or is still being processed." };
+    const finalBooking = cancelled.booking;
     // Give the nights back to inventory (only if this booking held them).
-    if (booking.inventoryHeld) {
+    if (cancelled.heldInventory) {
       await incrementAvailability(propertyId, stayAvailabilityItems(booking.rooms, booking.checkin, booking.nights));
     }
     // Cancel upstream in Channex too (best-effort) for a live booking.
-    await cancelChannexBooking(propertyId, booking);
-    const finalBooking = updated;
+    await cancelChannexBooking(propertyId, finalBooking);
     await sendCancellationEmails(propertyId, finalBooking, new URL(request.url).origin);
     await dispatchWebhook(propertyId, "booking.cancelled", serializeBooking(finalBooking), Date.now());
     return { cancelled: true as const };
@@ -339,8 +353,9 @@ export default function AdminBooking({ loaderData, actionData }: Route.Component
             <p className="mt-1 font-medium">{t("bkdAutoRefunded")}</p>
           )}
           {/* Retry only makes sense for a (possibly transient) push failure that
-              still has its payload — not when the rooms sold out. */}
-          {b.channexPayload != null && (
+              still has its payload — not when the rooms sold out, and not once
+              it is cancelled or refunded (retryRefusal refuses the same). */}
+          {b.channexPayload != null && active && !b.payment?.refund && (
             <Form method="post" className="mt-2.5">
               <input type="hidden" name="intent" value="retry" />
               <button

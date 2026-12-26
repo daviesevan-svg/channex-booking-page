@@ -4,11 +4,18 @@
 // webhook can't both create the booking.
 import {
   claimBooking,
+  getBooking,
+  listProcessingBookings,
+  newBookingAttempt,
+  ownsBooking,
+  retryRefusal,
   stayAvailabilityItems,
-  updateBooking,
+  transitionBooking,
+  type BookingAttempt,
   type BookingRecord,
   type BookingStatus,
   type PaymentInfo,
+  type RetryRefusal,
 } from "./bookings.server";
 import { availabilityShortfall, decrementAvailability } from "./ari/admin.server";
 import { pushOpenChannelBooking, pushOpenChannelRevision } from "./open-channel.server";
@@ -664,7 +671,7 @@ export async function finalizeBooking(
   origin: string,
 ): Promise<BookingRecord> {
   const started = Date.now();
-  const { pid, record: draft, live } = pending;
+  const { pid, record: draft } = pending;
   const finish = (record: BookingRecord): BookingRecord => {
     logBookingTrace({
       event: BOOKING_TRACE_EVENTS.finalize,
@@ -724,9 +731,44 @@ export async function finalizeBooking(
   // Atomically claim the reference. Only the winner proceeds to the side effects
   // below (Channex push, inventory, emails); a concurrent finalize (Stripe return
   // URL vs webhook) loses the claim and returns the existing record untouched.
-  const provisional: BookingRecord = { ...draft, status: "simulated", inventoryHeld: false, payment };
+  //
+  // The claimed row says `processing` and carries everything needed to finish
+  // it, so if this Worker dies the recovery cron can (recoverStuckBookings).
+  // The losers above may already have deleted the pending booking by then.
+  const provisional: BookingRecord = {
+    ...draft,
+    status: "processing",
+    inventoryHeld: false,
+    payment,
+    channexPayload,
+    finalizing: newBookingAttempt({
+      live: pending.live,
+      testMode: pending.testMode,
+      origin,
+      voucherCode: pending.voucherRedemption?.code,
+      logPurchase: true,
+      funnel: pending.funnel,
+    }),
+  };
   const claim = await claimBooking(pid, provisional);
   if (!claim.won) return finish(claim.existing ?? provisional);
+  return finish(await completeBooking(pid, provisional));
+  }
+}
+
+/**
+ * Finish a `processing` booking: push it, record the outcome, then run the side
+ * effects. Shared by a first finalize, a redeemed package voucher, the admin's
+ * retry and the recovery cron, so all four end the same way.
+ *
+ * `record.finalizing` is the attempt the caller holds. Both writes check that it
+ * still owns the booking, so an attempt that was replaced does nothing more.
+ */
+export async function completeBooking(pid: string, record: BookingRecord): Promise<BookingRecord> {
+  const attempt = record.finalizing;
+  if (!attempt) return record;
+  const { reference, payment } = record;
+  const current = async () => (await getBooking(pid, record.id)) ?? record;
 
   let status: BookingStatus = "simulated";
   let channexId: string | undefined;
@@ -734,25 +776,34 @@ export async function finalizeBooking(
   // `unavailable` = the room sold out before payment completed (definitive; no
   // retry can recover it). A plain push failure may be transient (retryable).
   let unavailable = false;
-  if (live) {
+  if (attempt.live) {
     // Re-check availability right before committing — between checkout and
     // payment completion the room may have sold via another channel. Our ARI is
     // a cache (Channex is the source of truth), so this is best-effort; Channex
     // still rejects a genuinely oversold push below.
-    const items = stayAvailabilityItems(draft.rooms, draft.checkin, draft.nights);
-    if (await availabilityShortfall(pid, items)) {
+    // Not when an earlier attempt may have sent it: the shortfall could be this
+    // very booking, and we would refund a stay the hotel has.
+    const recheck = !attempt.skipAvailabilityCheck && !attempt.sendingAt;
+    const items = stayAvailabilityItems(record.rooms, record.checkin, record.nights);
+    if (recheck && (await availabilityShortfall(pid, items))) {
       status = "failed";
       error = "Rooms are no longer available for these dates.";
       unavailable = true;
     } else {
+      // Say so BEFORE sending. If we die during the push, this is how recovery
+      // knows not to trust availability (see `recheck`).
+      const sending = await transitionBooking(pid, record.id, (b) =>
+        ownsBooking(b, attempt) ? { ...b, finalizing: { ...attempt, sendingAt: new Date().toISOString() } } : null,
+      );
+      if (!sending) return current();
       const pushStarted = Date.now();
       try {
-        const result = (await pushOpenChannelBooking(channexPayload)) as { reservation_id?: string; id?: string } | undefined;
+        const result = (await pushOpenChannelBooking(record.channexPayload)) as { reservation_id?: string; id?: string } | undefined;
         channexId = result?.reservation_id || result?.id || undefined;
         status = "confirmed";
         logBookingTrace({
           event: BOOKING_TRACE_EVENTS.channexPush,
-          reference: draft.reference,
+          reference,
           pid,
           ...tracePayment(payment),
           pending_found: true,
@@ -764,7 +815,7 @@ export async function finalizeBooking(
         error = e instanceof Error ? e.message : "The channel manager rejected the booking.";
         logBookingTrace({
           event: BOOKING_TRACE_EVENTS.channexPush,
-          reference: draft.reference,
+          reference,
           pid,
           ...tracePayment(payment),
           pending_found: true,
@@ -780,33 +831,41 @@ export async function finalizeBooking(
   // What this booking may touch. A test-key booking stands as a record but
   // consumes nothing real — see booking-side-effects.ts for why `live` alone
   // could not decide this.
-  const effects = bookingSideEffects({ status, testMode: pending.testMode });
+  const effects = bookingSideEffects({ status, testMode: attempt.testMode });
 
-  // Persist the final state onto the row we claimed above.
-  const patch: Partial<BookingRecord> = {
-    status,
-    channexId,
-    error,
-    // Keep the payload: on a (transient) push failure so an admin can retry, and
-    // on a confirmed live booking so we can re-send it as a cancellation revision.
-    // Only drop it when the rooms were gone (a retry can't recover sold inventory).
-    channexPayload: unavailable ? undefined : channexPayload,
-    inventoryHeld: effects.holdsInventory,
-    payment,
-  };
-  let record: BookingRecord = (await updateBooking(pid, draft.id, patch)) ?? { ...provisional, ...patch };
+  // Persist the final state onto the row this attempt holds.
+  const done = await transitionBooking(pid, record.id, (b) =>
+    ownsBooking(b, attempt)
+      ? {
+          ...b,
+          status,
+          channexId,
+          error,
+          // Keep the payload: on a (transient) push failure so an admin can retry, and
+          // on a confirmed live booking so we can re-send it as a cancellation revision.
+          // Only drop it when the rooms were gone (a retry can't recover sold inventory).
+          channexPayload: unavailable ? undefined : b.channexPayload,
+          inventoryHeld: effects.holdsInventory,
+          finalizing: undefined,
+        }
+      : null,
+  );
+  if (!done) {
+    // Replaced or cancelled while the push was out. Whoever holds it now decides.
+    console.error(`[finalize] attempt on ${reference} was replaced before it finished; its outcome was ${status}`);
+    return current();
+  }
+  let booking = done;
 
   // Gift voucher applied at checkout: the hold placed at session creation is
   // settled onto the voucher (balance spent) when the booking stands, released
   // when it failed. Best-effort — the hold's TTL is the backstop either way.
-  if (pending.voucherRedemption) {
-    const { code } = pending.voucherRedemption;
-    await afterCommit(draft.reference, "gift voucher hold", () =>
+  const code = attempt.voucherCode;
+  if (code) {
+    await afterCommit(reference, "gift voucher hold", () =>
       // Settling SPENDS real balance. A test booking releases the hold instead:
       // a stay that does not exist must not consume a guest's gift voucher.
-      effects.settlesVoucher
-        ? settleGiftHold(pid, code, draft.reference, record.id)
-        : releaseGiftHold(pid, code, draft.reference),
+      effects.settlesVoucher ? settleGiftHold(pid, code, reference, booking.id) : releaseGiftHold(pid, code, reference),
     );
   }
 
@@ -816,87 +875,151 @@ export async function finalizeBooking(
   // figure back, which is worth a loud log and is NOT worth telling a guest
   // their confirmed booking errored.
   if (status !== "failed") {
-    const ref = draft.reference;
     if (effects.holdsInventory) {
-      await afterCommit(ref, "inventory decrement", () =>
-        decrementAvailability(pid, stayAvailabilityItems(record.rooms, record.checkin, record.nights)),
+      await afterCommit(reference, "inventory decrement", () =>
+        decrementAvailability(pid, stayAvailabilityItems(booking.rooms, booking.checkin, booking.nights)),
       );
     }
     if (effects.sendsEmails) {
-      await afterCommit(ref, "booking emails", () => sendBookingEmails(pid, record, origin));
+      await afterCommit(reference, "booking emails", () => sendBookingEmails(pid, booking, attempt.origin));
     }
     if (effects.dispatchesWebhook) {
-      await afterCommit(ref, "booking.created webhook", () =>
-        dispatchWebhook(pid, "booking.created", serializeBooking(record), Date.now()),
+      await afterCommit(reference, "booking.created webhook", () =>
+        dispatchWebhook(pid, "booking.created", serializeBooking(booking), Date.now()),
       );
     }
     // Funnel analytics: the ONE place every booking passes exactly once (the
-    // claim above already de-raced Stripe-return vs webhook), so this counts
+    // claim already de-raced Stripe-return vs webhook), so this counts
     // bookings no client-side tag can see — e.g. the guest who paid and closed
     // the tab. Web checkouts carry their visit context on the pending booking;
     // API/agent bookings have none and are reported as their own source.
-    if (effects.logsAnalytics) queueFunnelEvent({
-      propertyId: pid,
-      step: "purchase",
-      visitKey: pending.funnel?.visitKey ?? "",
-      source: pending.funnel ? "web" : "api",
-      checkin: record.checkin,
-      nights: record.nights,
-      adults: record.rooms.reduce((s, r) => s + r.adults, 0),
-      children: record.rooms.reduce((s, r) => s + r.children, 0),
-      rooms: record.rooms.length,
-      value: record.total,
-      currency: record.currency,
-      country: pending.funnel?.country ?? null,
-      lang: record.lang ?? null,
-      device: pending.funnel?.device ?? null,
-    });
+    if (effects.logsAnalytics && attempt.logPurchase) {
+      queueFunnelEvent({
+        propertyId: pid,
+        step: "purchase",
+        visitKey: attempt.funnel?.visitKey ?? "",
+        source: attempt.funnel ? "web" : "api",
+        checkin: booking.checkin,
+        nights: booking.nights,
+        adults: booking.rooms.reduce((s, r) => s + r.adults, 0),
+        children: booking.rooms.reduce((s, r) => s + r.children, 0),
+        rooms: booking.rooms.length,
+        value: booking.total,
+        currency: booking.currency,
+        country: attempt.funnel?.country ?? null,
+        lang: booking.lang ?? null,
+        device: attempt.funnel?.device ?? null,
+      });
+    }
   } else if (unavailable && payment?.mode === "payment") {
     // Charged, but we can't fulfil the stay — always refund (this is our failure,
     // not a discretionary cancellation). refundBookingCharge is idempotent + safe.
-    await afterCommit(draft.reference, "auto-refund of an unfulfillable stay", async () => {
-      const r = await refundBookingCharge(pid, record, { by: "auto (unavailable at booking)" });
-      if (r.ok) record = r.booking;
+    await afterCommit(reference, "auto-refund of an unfulfillable stay", async () => {
+      const r = await refundBookingCharge(pid, booking, { by: "auto (unavailable at booking)" });
+      if (r.ok) booking = r.booking;
     });
     // Tell the guest we couldn't confirm — refunded, or (no refund recorded:
     // iyzico/2C2P, or the refund failed) refund to follow, with the hotel told.
-    await afterCommit(draft.reference, "booking-failed email", () => sendBookingFailedEmail(pid, record, origin));
+    await afterCommit(reference, "booking-failed email", () => sendBookingFailedEmail(pid, booking, attempt.origin));
   }
-  return finish(record);
-  }
+  return booking;
 }
 
-/** Re-attempt the Channex push for a booking that failed. On success, flips it to
- *  confirmed and runs the same post-booking steps finalizeBooking does (inventory,
- *  email, webhook). Mirrors the success path so a retry is indistinguishable from a
- *  first-try success. */
+/** Re-attempt the Channex push for a booking that failed. On success it ends up
+ *  exactly like a first-try success (inventory, email, webhook).
+ *
+ *  Claiming is the fence: failed → processing happens once, so a double click
+ *  sends one booking. A cancelled or refunded booking is refused, because a
+ *  successful push would put a stay nobody is paying for into the hotel's PMS. */
 export async function retryChannexPush(
   pid: string,
-  booking: BookingRecord,
+  id: string,
   origin: string,
-): Promise<{ ok: true; booking: BookingRecord } | { ok: false; reason: "not_failed" | "no_payload" | "push_failed"; error?: string }> {
-  if (booking.status !== "failed") return { ok: false, reason: "not_failed" };
-  if (!booking.channexPayload) return { ok: false, reason: "no_payload" };
-  try {
-    const result = (await pushOpenChannelBooking(booking.channexPayload)) as { reservation_id?: string; id?: string } | undefined;
-    const channexId = result?.reservation_id || result?.id || undefined;
-    const updated = await updateBooking(pid, booking.id, {
-      status: "confirmed",
-      channexId,
-      error: undefined,
-      // Keep the payload — a now-live booking may still need a cancellation push.
-      inventoryHeld: true,
-    });
-    const finalBooking = updated ?? booking;
-    await decrementAvailability(pid, stayAvailabilityItems(finalBooking.rooms, finalBooking.checkin, finalBooking.nights));
-    await sendBookingEmails(pid, finalBooking, origin);
-    await dispatchWebhook(pid, "booking.created", serializeBooking(finalBooking), Date.now());
-    return { ok: true, booking: finalBooking };
-  } catch (e) {
-    const error = e instanceof Error ? e.message : "The channel manager rejected the booking.";
-    await updateBooking(pid, booking.id, { error });
-    return { ok: false, reason: "push_failed", error };
+): Promise<{ ok: true; booking: BookingRecord } | { ok: false; reason: RetryRefusal | "push_failed"; error?: string }> {
+  let refused: RetryRefusal | null = "not_failed";
+  const claimed = await transitionBooking(pid, id, (b) => {
+    refused = retryRefusal(b);
+    if (refused) return null;
+    return { ...b, status: "processing", error: undefined, finalizing: newBookingAttempt({ live: true, origin, skipAvailabilityCheck: true }) };
+  });
+  if (!claimed) return { ok: false, reason: refused ?? "not_failed" };
+  const booking = await completeBooking(pid, claimed);
+  if (booking.status === "confirmed") return { ok: true, booking };
+  return { ok: false, reason: "push_failed", error: booking.error };
+}
+
+/** How long an attempt may take before the cron treats it as dead. Far longer
+ *  than a push needs: a merely slow one must not be overtaken. */
+export const STUCK_AFTER_MS = 10 * 60_000;
+const MAX_RECOVERIES = 5;
+const MAX_STUCK_PER_RUN = 25;
+
+export type StuckAction = "wait" | "finish" | "give_up";
+
+/** What to do with a `processing` booking, from its attempt alone.
+ *
+ *  Sending again is safe even if the first send arrived: Channex keys a booking
+ *  by its reservation id (our reference), so it doesn't make a second one. */
+export function decideStuck(attempt: BookingAttempt | undefined, now: number): StuckAction {
+  if (!attempt) return "give_up";
+  if (now - Date.parse(attempt.startedAt) < STUCK_AFTER_MS) return "wait";
+  if ((attempt.recoveries ?? 0) >= MAX_RECOVERIES) return "give_up";
+  return "finish";
+}
+
+/** Cron: finish bookings whose Worker died between claiming the reference and
+ *  recording the outcome. Before this such a booking, usually paid, sat there
+ *  looking like a test booking, and every later finalize saw "already exists". */
+export async function recoverStuckBookings(now = Date.now()): Promise<{ finished: number; gaveUp: number; errors: number }> {
+  const summary = { finished: 0, gaveUp: 0, errors: 0 };
+  for (const { pid, booking } of await listProcessingBookings(MAX_STUCK_PER_RUN)) {
+    const held = booking.finalizing;
+    const action = decideStuck(held, now);
+    if (action === "wait") continue;
+    const started = Date.now();
+    // Still the attempt we judged: it may have finished since the list was read.
+    const same = (b: BookingRecord) => b.status === "processing" && b.finalizing?.id === held?.id;
+    try {
+      let result: BookingRecord | undefined;
+      if (action === "finish" && held) {
+        const { id: _id, startedAt: _startedAt, ...spec } = held;
+        const taken = await transitionBooking(pid, booking.id, (b) =>
+          same(b) ? { ...b, finalizing: newBookingAttempt({ ...spec, recoveries: (held.recoveries ?? 0) + 1 }) } : null,
+        );
+        if (!taken) continue;
+        result = await completeBooking(pid, taken);
+        summary.finished++;
+      } else {
+        result = await transitionBooking(pid, booking.id, (b) =>
+          same(b)
+            ? {
+                ...b,
+                status: "failed",
+                error: "Sending this booking was interrupted several times. Retry sending it.",
+              }
+            : null,
+        );
+        if (!result) continue;
+        summary.gaveUp++;
+      }
+      logBookingTrace({
+        event: BOOKING_TRACE_EVENTS.recover,
+        reference: booking.reference,
+        pid,
+        ...tracePayment(booking.payment),
+        outcome: outcomeOfRecord(result),
+        error: result.error,
+        duration_ms: Date.now() - started,
+      });
+    } catch (e) {
+      summary.errors++;
+      console.error(`[cron] could not recover booking ${booking.reference}: ${e instanceof Error ? e.message : e}`);
+    }
   }
+  if (summary.finished || summary.gaveUp || summary.errors) {
+    console.log(`[cron] stuck bookings ${JSON.stringify(summary)}`);
+  }
+  return summary;
 }
 
 /** Push a cancellation to Channex for a booking that was pushed live (has a

@@ -68,7 +68,7 @@ const booking = {
   properties: {
     id: uuid,
     reference: { type: "string", minLength: 8, maxLength: 8, pattern: "^[0-9A-HJKMNP-TV-Z]{8}$", description: "The guest-facing booking reference (also the manage-booking credential): 8 Crockford-base32 chars, not a UUID." },
-    status: { type: "string", enum: ["confirmed", "simulated", "failed"] },
+    status: { type: "string", enum: ["processing", "confirmed", "simulated", "failed"] },
     lifecycle: { type: "string", enum: ["active", "cancelled"] },
     confirmation_id: { type: ["string", "null"], description: "Channel-manager reservation id, when pushed live. Format is the channel manager's, not a UUID." },
     created_at: { type: "string", format: "date-time" },

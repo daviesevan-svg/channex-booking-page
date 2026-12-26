@@ -578,6 +578,7 @@ const TH: Record<string, string> = {
   bkdCancelHint: "ทำเครื่องหมายว่าการจองถูกยกเลิก ส่งอีเมลถึงผู้เข้าพัก และคืนห้องเข้าคลังห้องพัก หากต้องคืนเงิน ให้ดำเนินการแยกในหัวข้อการชำระเงินด้านบน",
 
   // -- bookings list + email settings --
+  bkStatus_processing: "กำลังดำเนินการ",
   bkStatus_confirmed: "ส่งไปยังระบบจัดการช่องทางขาย แล้ว",
   bkStatus_simulated: "ทดลอง — ไม่ได้ส่ง",
   bkStatus_failed: "ส่งไม่สำเร็จ",
