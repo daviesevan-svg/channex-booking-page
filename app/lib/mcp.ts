@@ -258,7 +258,7 @@ export const MANAGE_TOOLS: McpTool[] = [
     inputSchema: {
       type: "object",
       properties: {
-        status: { type: "string", enum: ["confirmed", "simulated", "failed"] },
+        status: { type: "string", enum: ["processing", "confirmed", "simulated", "failed"] },
         lifecycle: { type: "string", enum: ["active", "cancelled"] },
         checkin_from: dateQ("Earliest check-in"),
         checkin_to: dateQ("Latest check-in"),

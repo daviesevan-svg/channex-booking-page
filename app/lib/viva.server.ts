@@ -9,6 +9,7 @@
 // with the Retrieve Transaction API before finalizing (Viva webhooks carry no
 // signature — the API lookup IS the authentication).
 
+import { PAYMENT_LINK_SECONDS } from "./checkout-idem";
 import { OUTBOUND_FETCH_TIMEOUT_MS } from "./io-timeout";
 import { vivaDescription } from "./viva-description";
 
@@ -177,7 +178,7 @@ function orderRequestBody(v: VivaConfig, spec: VivaOrderSpec): string {
     customerTrns: vivaDescription(spec.customerTrns),
     merchantTrns: vivaDescription(spec.merchantTrns),
     sourceCode: v.sourceCode,
-    paymentTimeout: spec.timeoutSeconds ?? 3600,
+    paymentTimeout: spec.timeoutSeconds ?? PAYMENT_LINK_SECONDS,
     // ISV orders carry the partner's cut, counted INSIDE amount (the merchant
     // receives amount − isvAmount). We charge nothing on the Viva rail.
     ...(v.isv ? { isvAmount: 0 } : {}),

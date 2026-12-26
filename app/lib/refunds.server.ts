@@ -107,12 +107,10 @@ export async function refundBookingCharge(
     }
   }
 
-  const updated = await updateBooking(pid, booking.id, {
-    payment: {
-      ...p,
-      refund: { ...refund, at: new Date().toISOString(), by: opts.by },
-    },
-  });
+  const at = new Date().toISOString();
+  const updated = await updateBooking(pid, booking.id, (current) => ({
+    payment: { ...(current.payment ?? p), refund: { ...refund, at, by: opts.by } },
+  }));
   return { ok: true, booking: updated ?? booking, amount: refund.amount };
 }
 
@@ -145,18 +143,19 @@ export async function recordManualRefund(
   const claimKey = `booking:${pid}:${booking.id}`;
   if (!(await claimRefund(claimKey))) return { ok: false, reason: "already_refunded" };
   const reference = opts.reference?.trim().slice(0, 120) || undefined;
-  const updated = await updateBooking(pid, booking.id, {
+  const at = new Date().toISOString();
+  const updated = await updateBooking(pid, booking.id, (current) => ({
     payment: {
-      ...p,
+      ...(current.payment ?? p),
       refund: {
         id: reference ?? "manual",
         amount: opts.amount,
         currency: p.currency,
-        at: new Date().toISOString(),
+        at,
         by: opts.by,
         manual: true,
       },
     },
-  });
+  }));
   return { ok: true, booking: updated ?? booking, amount: opts.amount };
 }

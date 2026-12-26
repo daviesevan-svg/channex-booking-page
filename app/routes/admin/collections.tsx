@@ -144,7 +144,7 @@ export async function action({ request }: Route.ActionArgs) {
     if (allowed) {
       if (intent === "leave") await endMembership(slug, propertyId);
       else if (intent === "block") await endMembership(slug, propertyId, true);
-      else await resolveMembership(slug, propertyId, intent === "acceptInvite");
+      else await resolveMembership(slug, propertyId, intent === "acceptInvite", "property");
     }
     return redirect("/admin/collections");
   }

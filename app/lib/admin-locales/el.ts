@@ -504,6 +504,7 @@ const EL: Record<string, string> = {
   bkdCancelling: "Ακύρωση…",
   bkdCancelBooking: "Ακύρωση κράτησης",
   bkdCancelHint: "Σημειώνει την κράτηση ως ακυρωμένη, ενημερώνει τον επισκέπτη με email και ελευθερώνει το απόθεμα. Εκδώστε ξεχωριστά επιστροφή χρημάτων (ενότητα Πληρωμή παραπάνω), αν οφείλεται.",
+  bkStatus_processing: "Σε επεξεργασία",
   bkStatus_confirmed: "Στάλθηκε στο channel manager",
   bkStatus_simulated: "Δοκιμαστικό — δεν στάλθηκε",
   bkStatus_failed: "Η αποστολή απέτυχε",

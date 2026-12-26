@@ -24,8 +24,8 @@ export async function loader({ request }: Route.LoaderArgs) {
     if (v && !isCalendarDate(v)) return apiError(422, "validation_error", `\`${p}\` must be a real calendar date (YYYY-MM-DD).`);
   }
   const status = q.get("status");
-  if (status && !["confirmed", "simulated", "failed"].includes(status)) {
-    return apiError(422, "validation_error", "`status` must be confirmed, simulated or failed.");
+  if (status && !["processing", "confirmed", "simulated", "failed"].includes(status)) {
+    return apiError(422, "validation_error", "`status` must be processing, confirmed, simulated or failed.");
   }
   const lifecycle = q.get("lifecycle");
   if (lifecycle && !["active", "cancelled"].includes(lifecycle)) {

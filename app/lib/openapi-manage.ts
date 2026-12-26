@@ -373,7 +373,7 @@ export const manageSchemas = {
       id: { type: "string" },
       reference: { type: "string" },
       channex_id: nullableStr,
-      status: { type: "string", enum: ["confirmed", "simulated", "failed"] },
+      status: { type: "string", enum: ["processing", "confirmed", "simulated", "failed"] },
       lifecycle: { type: "string", enum: ["active", "cancelled"] },
       created_at: { type: "string" },
       checkin: date,
@@ -776,7 +776,7 @@ export const managePaths = {
     "Newest-created first. Filters: status, lifecycle, checkin_from/checkin_to, created_from/created_to; limit (max 200) + offset. There are no write verbs on bookings — changes flow through the channel manager and admin.",
     {
       parameters: [
-        { name: "status", in: "query", schema: { type: "string", enum: ["confirmed", "simulated", "failed"] } },
+        { name: "status", in: "query", schema: { type: "string", enum: ["processing", "confirmed", "simulated", "failed"] } },
         { name: "lifecycle", in: "query", schema: { type: "string", enum: ["active", "cancelled"] } },
         { name: "checkin_from", in: "query", schema: date },
         { name: "checkin_to", in: "query", schema: date },

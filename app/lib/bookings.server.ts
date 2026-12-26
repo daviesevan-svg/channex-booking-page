@@ -5,7 +5,7 @@ import type { CancellationSnapshot } from "./policy.server";
 import type { AppliedPromo } from "./promotions";
 import type { ResolvedExtra } from "./extras";
 import { getConfigKV } from "./config.server";
-import { db, d1Retry, schemaOnce } from "./d1.server";
+import { db, d1Retry, isTransientD1Error, schemaOnce } from "./d1.server";
 import { succeedOnce } from "./succeed-once.server";
 import { BOOKING_TRACE_EVENTS, logBookingTrace, safeTraceError, traceErrorKind } from "./booking-trace";
 
@@ -24,7 +24,16 @@ export function stayAvailabilityItems(
   return [...byRoom].flatMap(([roomId, by]) => dates.map((date) => ({ roomId, date, by })));
 }
 
-export type BookingStatus = "confirmed" | "simulated" | "failed";
+/**
+ * - `processing`: the reference is claimed and one attempt (`finalizing`) is
+ *   working on it. Nothing downstream has been promised yet.
+ * - `confirmed`: the channel manager has it.
+ * - `simulated`: a finished booking that was deliberately not sent.
+ * - `failed`: not in the channel manager, as far as we know.
+ *
+ * Moves between them go through transitionBooking. See docs/booking-states.md.
+ */
+export type BookingStatus = "processing" | "confirmed" | "simulated" | "failed";
 export type BookingLifecycle = "active" | "cancelled";
 
 /** Payment outcome stored on a booking. `mode:"payment"` = a charge was
@@ -68,6 +77,32 @@ export interface BookingRoom {
   total: number;
 }
 
+/** The attempt that is finishing a `processing` booking, with everything needed
+ *  to finish it from the record alone: the pending booking may be gone by then. */
+export interface BookingAttempt {
+  /** Fences the attempt: only the holder of the current id may finish it. */
+  id: string;
+  startedAt: string;
+  /** Set just before the push, and carried over to a recovery. From here on the
+   *  channel manager may have the booking even if we never saw its answer, and
+   *  may already have taken the room off sale for it. */
+  sendingAt?: string;
+  /** Don't re-check our cached availability before sending. That check ends in
+   *  a refund: wrong for an admin's retry (a person decided to send it) and for
+   *  a package voucher (checked before it was spent, and no charge to refund). */
+  skipAvailabilityCheck?: boolean;
+  /** How many times the recovery cron has picked this booking up. */
+  recoveries?: number;
+  live: boolean;
+  testMode?: boolean;
+  origin: string;
+  /** Gift voucher whose hold is settled or released with the outcome. */
+  voucherCode?: string;
+  /** Log the purchase step of the funnel. `funnel` is absent on API bookings. */
+  logPurchase?: boolean;
+  funnel?: { visitKey: string; country: string | null; device: string | null };
+}
+
 export interface BookingRecord {
   /** Internal record id (URL + storage key) — stable even if Channex returns no id. */
   id: string;
@@ -76,10 +111,14 @@ export interface BookingRecord {
   /** Channex reservation id, when the booking was pushed live. */
   channexId?: string;
   status: BookingStatus;
+  /** The attempt finishing this booking, while status is "processing". Also kept
+   *  on a booking the cron gave up on, so a very slow attempt can still land. */
+  finalizing?: BookingAttempt;
   /** Failure reason from Channex, when status is "failed". */
   error?: string;
-  /** The Open Channel payload, stored only while status is "failed" so an admin
-   *  can retry the exact push. Cleared once the booking succeeds. */
+  /** The Open Channel payload: what a retry sends again, and what later
+   *  revisions (guest edits, a cancellation) are built from. Dropped only when
+   *  the rooms had sold out, which no retry can fix. */
   channexPayload?: unknown;
   /** Where the booking is in its life: active or cancelled. Defaults to active. */
   lifecycle?: BookingLifecycle;
@@ -471,76 +510,143 @@ export async function claimBooking(
   }
 }
 
-/** Patch a stored booking by id. Returns the updated record, or undefined. */
+/** Tries before a write gives up on a row that keeps changing under it. */
+const MAX_WRITE_TRIES = 8;
+
+/**
+ * The one way a stored booking changes.
+ *
+ * `change` gets the CURRENT record and returns the next one, or null to refuse
+ * (the booking is no longer in a state where the change makes sense). The write
+ * lands only if the row still holds exactly what `change` was given; otherwise
+ * it is read again and `change` decides again. So a check inside `change` is a
+ * real fence, and two writers cannot undo each other's work: a review-request
+ * stamp that raced a cancel used to write the booking back to active.
+ *
+ * Returns the record as written, or undefined when refused or not found. Key
+ * side effects on getting a record back.
+ */
+export async function transitionBooking(
+  pid: string,
+  id: string,
+  change: (current: BookingRecord) => BookingRecord | null,
+): Promise<BookingRecord | undefined> {
+  await d1Retry(() => ready(pid));
+  // The json of a write whose response was lost: it may or may not have landed.
+  let unsure: string | undefined;
+  for (let attempt = 1; attempt <= MAX_WRITE_TRIES; attempt++) {
+    const row = await d1Retry(() =>
+      db().prepare(`SELECT json FROM booking WHERE pid=? AND id=?`).bind(pid, id).first<Row>(),
+    );
+    if (!row) return undefined;
+    const current = JSON.parse(row.json) as BookingRecord;
+    if (row.json === unsure) return current; // it had landed
+    const next = change(current);
+    if (!next) return undefined;
+    const json = JSON.stringify(next);
+    try {
+      const res = await db()
+        .prepare(
+          `UPDATE booking SET reference=?, email=?, created_at=?, lifecycle=?, status=?, checkout=?, json=?
+           WHERE pid=? AND id=? AND json=?`,
+        )
+        .bind(
+          next.reference,
+          norm(next.guest.email),
+          next.createdAt,
+          next.lifecycle ?? "active",
+          next.status,
+          next.checkout,
+          json,
+          pid,
+          id,
+          row.json,
+        )
+        .run();
+      if (res.meta.changes === 1) return next;
+    } catch (error) {
+      if (attempt === MAX_WRITE_TRIES || !isTransientD1Error(error)) throw error;
+      unsure = json;
+      await new Promise((resolve) => setTimeout(resolve, Math.min(attempt, 3) * 200));
+    }
+  }
+  throw new Error(`Booking ${id} kept changing while it was being updated.`);
+}
+
+/** What a plain edit may touch. Status and lifecycle have their own transitions. */
+export type BookingPatch = Partial<Omit<BookingRecord, "id" | "status" | "lifecycle" | "finalizing">>;
+
+/** Patch a stored booking by id. Pass a function when the new value depends on
+ *  the stored one (or to refuse, with null). Returns the updated record, or
+ *  undefined. */
 export async function updateBooking(
   pid: string,
   id: string,
-  patch: Partial<BookingRecord>,
+  patch: BookingPatch | ((current: BookingRecord) => BookingPatch | null),
 ): Promise<BookingRecord | undefined> {
-  await d1Retry(() => ready(pid));
-  // The whole read-modify-write is retried. Patches are absolute values, so
-  // applying one twice (the first UPDATE committed, then the response was
-  // lost) writes the same row again. It does not increment anything.
-  return d1Retry(async () => {
-    const current = await getBooking(pid, id);
-    if (!current) return undefined;
-    const next = { ...current, ...patch };
-    await db()
-      .prepare(
-        `UPDATE booking SET reference=?, email=?, created_at=?, lifecycle=?, status=?, checkout=?, json=? WHERE pid=? AND id=?`,
-      )
-      .bind(
-        next.reference,
-        norm(next.guest.email),
-        next.createdAt,
-        next.lifecycle ?? "active",
-        next.status,
-        next.checkout,
-        JSON.stringify(next),
-        pid,
-        id,
-      )
-      .run();
-    return next;
+  return transitionBooking(pid, id, (current) => {
+    const change = typeof patch === "function" ? patch(current) : patch;
+    return change ? { ...current, ...change } : null;
   });
 }
 
+const isActive = (b: BookingRecord) => (b.lifecycle ?? "active") === "active";
+
 /**
- * Moves an ACTIVE booking to `cancelled`, atomically. Returns the cancelled
- * record for the ONE caller whose write landed, undefined for everyone else —
- * including a second concurrent cancel of the same booking.
+ * Moves an ACTIVE booking to `cancelled`. Returns a result for the ONE caller
+ * whose write landed, undefined for everyone else, including a second
+ * concurrent cancel of the same booking.
  *
- * `updateBooking` is a plain read-then-write: two cancels arriving together
- * (a guest double-submit with auto-refund on, an operator double-click) both
- * read "active" and both go on to release inventory, cancel in Channex and
- * refund. The `lifecycle` COLUMN is the fence here — `WHERE lifecycle='active'`
- * lets exactly one UPDATE change a row — so callers key every side effect on
- * getting a record back.
+ * A `processing` booking can't be cancelled: its attempt may be about to create
+ * the reservation upstream, and there would be nothing to cancel there yet. It
+ * settles in seconds, or within minutes through the recovery cron.
+ *
+ * `heldInventory` says whether the nights have to go back, read from the row
+ * that was cancelled rather than from whatever the caller loaded earlier.
  */
 export async function cancelBookingIfActive(
   pid: string,
   id: string,
-  patch: Omit<Partial<BookingRecord>, "lifecycle">,
-): Promise<BookingRecord | undefined> {
-  await ready(pid);
-  const current = await getBooking(pid, id);
-  if (!current || (current.lifecycle ?? "active") !== "active") return undefined;
-  const next: BookingRecord = { ...current, ...patch, lifecycle: "cancelled" };
-  const r = await db()
+  patch: Pick<BookingPatch, "cancelledAt" | "cancelledBy">,
+): Promise<{ booking: BookingRecord; heldInventory: boolean } | undefined> {
+  let heldInventory = false;
+  const booking = await transitionBooking(pid, id, (current) => {
+    if (!isActive(current) || current.status === "processing") return null;
+    heldInventory = Boolean(current.inventoryHeld);
+    return { ...current, ...patch, inventoryHeld: false, lifecycle: "cancelled" };
+  });
+  return booking && { booking, heldInventory };
+}
+
+export function newBookingAttempt(spec: Omit<BookingAttempt, "id" | "startedAt">): BookingAttempt {
+  return { ...spec, id: crypto.randomUUID(), startedAt: new Date().toISOString() };
+}
+
+/** Whether `attempt` still owns this booking. A cancelled booking is nobody's. */
+export function ownsBooking(current: BookingRecord, attempt: BookingAttempt): boolean {
+  return isActive(current) && current.finalizing?.id === attempt.id;
+}
+
+export type RetryRefusal = "not_failed" | "cancelled" | "refunded" | "no_payload";
+
+/** Why a booking can't be sent to the channel manager again, or null when it can. */
+export function retryRefusal(b: BookingRecord): RetryRefusal | null {
+  if (b.status !== "failed") return "not_failed";
+  if (!isActive(b)) return "cancelled";
+  if (b.payment?.refund) return "refunded";
+  if (!b.channexPayload) return "no_payload";
+  return null;
+}
+
+/** Bookings whose attempt hasn't finished, oldest first, across all properties. */
+export async function listProcessingBookings(limit: number): Promise<{ pid: string; booking: BookingRecord }[]> {
+  await ensureBookingColumns();
+  // (lifecycle, status) is the prefix of the booking_review_due index.
+  const { results } = await db()
     .prepare(
-      `UPDATE booking SET reference=?, email=?, created_at=?, lifecycle='cancelled', status=?, checkout=?, json=?
-       WHERE pid=? AND id=? AND lifecycle='active'`,
+      `SELECT pid, json FROM booking WHERE lifecycle='active' AND status='processing' ORDER BY created_at LIMIT ?`,
     )
-    .bind(
-      next.reference,
-      norm(next.guest.email),
-      next.createdAt,
-      next.status,
-      next.checkout,
-      JSON.stringify(next),
-      pid,
-      id,
-    )
-    .run();
-  return r.meta.changes === 1 ? next : undefined;
+    .bind(limit)
+    .all<{ pid: string; json: string }>();
+  return (results ?? []).map((r) => ({ pid: r.pid, booking: JSON.parse(r.json) as BookingRecord }));
 }

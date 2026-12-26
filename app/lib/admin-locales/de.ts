@@ -584,6 +584,7 @@ const DE: Record<string, string> = {
   bkdCancelHint: "Markiert die Buchung als storniert, benachrichtigt den Gast per E-Mail und gibt den Bestand frei. Veranlassen Sie eine Rückerstattung ggf. separat (Abschnitt Zahlung oben).",
 
   // -- bookings list + email settings --
+  bkStatus_processing: "Wird verarbeitet",
   bkStatus_confirmed: "An den Channel Manager gesendet",
   bkStatus_simulated: "Demo — nicht gesendet",
   bkStatus_failed: "Senden fehlgeschlagen",
